@@ -1,8 +1,37 @@
+# docker compose up -d                          -> Postgres only (local development)
+# docker compose --profile full up --build      -> whole stack on http://localhost:3000, using .env
+x-db: &db postgres://velo:velo@postgres:5432/velo_dev
 services:
   postgres:
     image: postgres:16-alpine
     environment: { POSTGRES_DB: velo_dev, POSTGRES_USER: velo, POSTGRES_PASSWORD: velo }
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
-    healthcheck: { test: ["CMD", "pg_isready", "-U", "velo"], interval: 5s }
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "velo", "-d", "velo_dev"], interval: 5s }
+  migrate:
+    profiles: [full]
+    build: { context: ., dockerfile: backend/Dockerfile }
+    command: ["node", "dist/migrate.js"]
+    environment: { DATABASE_URL: *db }
+    depends_on: { postgres: { condition: service_healthy } }
+  api:
+    profiles: [full]
+    build: { context: ., dockerfile: backend/Dockerfile }
+    env_file: .env
+    # development: the session cookie is not marked Secure, because this stack is plain http.
+    environment: { DATABASE_URL: *db, NODE_ENV: development, PORT: "3001", TRUST_PROXY: "1", PAY_URL: "http://localhost:3000" }
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  reconciler:
+    profiles: [full]
+    build: { context: ., dockerfile: reconciler/Dockerfile }
+    env_file: .env
+    environment: { DATABASE_URL: *db }
+    restart: unless-stopped
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  web:
+    profiles: [full]
+    build: { context: ., dockerfile: frontend/Dockerfile }
+    environment: { API_URL: "http://api:3001", SITE_URL: "http://localhost:3000" }
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
 volumes: { pgdata: {} }

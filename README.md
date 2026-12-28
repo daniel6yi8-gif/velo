@@ -24,7 +24,7 @@ payer wallet ──USDC + MEMO_ID──▶ treasury account (Stellar)
 | `db/migrations` | Schema. Money is `NUMERIC(18,7)` everywhere. | PostgreSQL |
 | `backend` | Auth, API keys, invoices, checkout API, SSE, webhooks, settlement | NestJS 11, pg, stellar-sdk |
 | `reconciler` | Horizon payment stream → invoice matching | Rust, tokio, sqlx |
-| `frontend` | Merchant dashboard + hosted checkout (`/pay/:id`) | Next.js 16 |
+| `frontend` | Landing page, docs, merchant dashboard, hosted checkout (`/pay/:id`). Browsers only talk to this origin; `/api/*` is proxied to the API. | Next.js 16 |
 | `sdk` | `@velo/pay`: create invoices, verify webhooks | TypeScript, zero deps |
 
 Each invoice gets a unique numeric `ref` (a global Postgres sequence, so no race). Payers send to the treasury with `MEMO_ID = ref`. The reconciler also accepts muxed (`M...`) destinations, using Horizon's `to_muxed_id`.
@@ -48,7 +48,17 @@ for k in velo-treasury velo-payer; do stellar tx new change-trust --source $k --
 stellar tx new payment --source velo-issuer --destination velo-payer --asset USDC:$(stellar keys address velo-issuer) --amount 10000000000 --network testnet
 ```
 
+To deploy, see [DEPLOY.md](DEPLOY.md).
+
 Then set `TREASURY_PUBLIC_KEY`, `TREASURY_SECRET` and `USDC_ASSET_ISSUER` in `.env`. Run one settlement pass with `cd backend && npm run settle`.
+
+## Check it
+
+```bash
+createdb velo_test && scripts/verify.sh      # every build, test, lint and audit
+# real payments on testnet against the running stack (start the API with WEBHOOK_ALLOW_PRIVATE=true):
+PAYER_SECRET=$(stellar keys show velo-payer) PAYOUT_ADDRESS=G... node scripts/e2e-testnet.mjs
+```
 
 ## API
 
@@ -56,9 +66,10 @@ Dashboard calls use an httpOnly `velo_session` cookie. Server-to-server calls us
 
 | | |
 |---|---|
-| `POST /auth/register` · `POST /auth/login` · `POST /auth/logout` · `GET/PATCH /me` | session; `PATCH /me {stellar_address}` sets the payout address |
-| `POST/GET /api-keys` · `DELETE /api-keys/:id` | the key is shown once; only its sha256 is stored |
-| `POST /invoices {amount_usdc:"12.50", description?, expires_in_minutes?}` | fee: standard is 50 bps + 0.25, pro is 30 bps + 0.10. **The payer pays the fee.** |
+| `POST /auth/register` · `POST /auth/login` · `POST /auth/logout` · `GET/PATCH /me` | session only. Changing `stellar_address` (payout address) needs `current_password`, and the account must hold a USDC trustline |
+| `POST /auth/forgot` · `POST /auth/reset` · `POST /auth/password` | password reset by email (30 min, single use) and change; both end every other session |
+| `POST/GET /api-keys` · `DELETE /api-keys/:id` | session only; the key is shown once and only its sha256 is stored |
+| `POST /invoices {amount_usdc:"12.50", description?, expires_in_minutes?}` | fee: standard is 50 bps + 0.25, pro is 30 bps + 0.10. **The payer pays the fee.** Send an `Idempotency-Key` header to make retries safe. |
 | `GET /invoices?cursor&limit&status` · `GET /invoices/:id` · `POST /invoices/:id/cancel` | cursor pagination |
 | `GET /public/invoices/:id` · `…/prepare-tx?payer=G…` · `…/events` (SSE) | checkout; no auth, no merchant PII |
 | `POST/GET /webhooks` · `GET /webhooks/:id/deliveries` · `POST /webhooks/deliveries/:id/retry` | the secret is shown once and stored encrypted (AES-256-GCM) |
@@ -77,9 +88,10 @@ const event = VeloClient.webhooks.construct(rawBody, req.headers['x-velo-signatu
 ## Money-safety properties (tested)
 
 - **Exactly-once credit.** `payment_events.paging_token` is unique and `ledger_entries.invoice_id` is unique, so a replayed Horizon stream changes nothing (`reconciler` DB test).
-- **Underpayments** are recorded and the invoice stays pending. **Payments after expiry** still mark the invoice paid, because the money is the merchant's. A **second payment** for a paid invoice is recorded as `late`, for a manual refund.
-- **Settlement can't double-pay.** Ledger rows are attached to the settlement *before* submitting. A definite Horizon rejection releases them for the next run (verified live with `op_no_trust`). An ambiguous failure (timeout or 5xx) stays `submitting` and is never retried automatically.
-- **Webhooks use an outbox.** Delivery rows are written in the same transaction as the payment, leased with `FOR UPDATE SKIP LOCKED`, and blocked from private IPs. Redirects are refused.
+- **Partial payments add up.** An underpaid invoice stays pending, checkout asks for the remainder, and it is paid once the transfers cover it. **Payments after expiry** still mark the invoice paid, because the money is the merchant's. A **second payment** for a paid invoice is recorded as `late`, for a manual refund.
+- **Settlement can't double-pay.** Ledger rows are attached to the settlement *before* submitting. A definite Horizon rejection releases them for the next run (verified live with `op_no_trust`). An ambiguous failure (timeout, 5xx or crash) stays `submitting` and is never resubmitted; every 5 minutes it is checked against the chain and either completed, or released once its time bound has passed on the network's own clock.
+- **Webhooks use an outbox.** Delivery rows are written in the same transaction as the payment, leased with `FOR UPDATE SKIP LOCKED`, and sent only to the public IP that was checked. Redirects are not followed.
+- **A leaked API key can't redirect payouts.** Payout address, API keys and passwords need a dashboard session.
 
 ## Deliberately not built
 
@@ -87,14 +99,15 @@ The founders' bible asked for more than this. These were cut on purpose:
 
 - **Soroban Treasury and Compliance contracts.** Payments land in a classic account, so a contract can't move those funds without the account's own signature, and Stellar's native multisig already provides threshold signing. The proposed `is_allowed` (allow-list AND not blocked) would reject every first-time payer. Publishing who you flagged on-chain is a liability, not a moat.
 - **Redis.** Postgres `LISTEN/NOTIFY` (transactional, sent on commit) and an outbox table replace pub/sub and Streams.
-- **KMS, Terraform, OpenTelemetry, Sentry, Postmark, docs site, widget script, refresh-token rotation, RLS.** Tenant isolation is enforced by `merchant_id` in every query instead.
+- **KMS, Terraform, OpenTelemetry, Sentry, widget script, email verification, refresh-token rotation, RLS.** Tenant isolation is enforced by `merchant_id` in every query instead.
 
 ## Before mainnet
 
 1. **Regulatory.** Holding customer funds in a treasury and paying out later is custodial money transmission (FinCEN MSB plus state licenses in the US). Get a legal opinion, or switch to non-custodial: pay the merchant's own address directly and bill fees separately.
 2. Treasury signing: native multisig or KMS. The API refuses to start with `TREASURY_SECRET` on mainnet.
 3. Real sanctions screening (TRM, Chainalysis or similar) instead of `BLOCKED_ADDRESSES`.
-4. Monitoring on reconciler lag (`/health` returns the cursor age) and on settlements stuck in `submitting`.
-5. Partial payments are not summed. Two transfers that together cover an invoice leave it `underpaid`.
+4. Alerts on `/health`: `reconciler` not `ok`, or `settlements_stuck` above 0.
+5. Refunds are manual: overpayments, payments to a paid or cancelled invoice, transfers without a memo, and partial payments nobody completes stay in the treasury and are only recorded in `payment_events`.
+6. Terms and privacy pages are drafts. Have a lawyer review them.
 
 MIT licensed.

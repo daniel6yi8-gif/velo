@@ -1,0 +1,11 @@
+# Every image builds from the repo root. Keep secrets and local build output out of the context.
+.git
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/.next
+**/target
+**/*.log
+**/*.tsbuildinfo
+**/.DS_Store
