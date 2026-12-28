@@ -3,11 +3,12 @@
 //! NOTIFY, cursor) commits in ONE transaction, keyed by Horizon's paging_token, so replays are no-ops.
 
 mod processor;
+mod sse;
+mod stream;
 
 use anyhow::{Context, Result};
-use futures_util::StreamExt;
-use std::time::Duration;
-use tracing::{info, warn};
+use tokio::signal::unix::{signal, SignalKind};
+use tracing::info;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -44,53 +45,25 @@ async fn main() -> Result<()> {
         .await?;
     info!(treasury = %cfg.treasury, "reconciler starting");
 
-    let mut backoff = 1u64;
-    loop {
-        tokio::select! {
-            r = stream_once(&cfg, &pool) => match r {
-                Ok(()) => { backoff = 1; warn!("horizon stream ended; reconnecting"); }
-                Err(e) => { warn!(error = %e, backoff, "horizon stream error; reconnecting"); }
-            },
-            _ = tokio::signal::ctrl_c() => { info!("shutting down"); return Ok(()); }
-        }
-        tokio::time::sleep(Duration::from_secs(backoff)).await;
-        backoff = (backoff * 2).min(30);
+    // Cancelling mid-payment is safe: its transaction rolls back and the saved cursor replays it.
+    let mut sigterm = signal(SignalKind::terminate())?;
+    let mut streamer = stream::Streamer::new(&cfg, &pool)?;
+    tokio::select! {
+        _ = streamer.run() => {}
+        _ = tokio::signal::ctrl_c() => {}
+        _ = sigterm.recv() => {}
     }
+    info!("shutting down");
+    Ok(())
 }
 
-async fn stream_once(cfg: &Config, pool: &sqlx::PgPool) -> Result<()> {
-    let cursor = processor::load_cursor(pool).await?;
-    let url = format!(
-        "{}/accounts/{}/payments?cursor={}&join=transactions",
-        cfg.horizon_url.trim_end_matches('/'),
-        cfg.treasury,
-        cursor
+/// Database tests are skipped locally without TEST_DATABASE_URL, but must never silently skip in CI.
+#[cfg(test)]
+fn test_db_url() -> Option<String> {
+    let url = std::env::var("TEST_DATABASE_URL").ok();
+    assert!(
+        url.is_some() || std::env::var_os("CI").is_none(),
+        "TEST_DATABASE_URL must be set in CI"
     );
-    info!(%cursor, "connecting to horizon");
-    let resp = reqwest::Client::new()
-        .get(&url)
-        .header("Accept", "text/event-stream")
-        .send()
-        .await?
-        .error_for_status()?;
-    let mut body = resp.bytes_stream();
-    let mut buf = String::new();
-    while let Some(chunk) = body.next().await {
-        buf.push_str(&String::from_utf8_lossy(&chunk?));
-        while let Some(end) = buf.find("\n\n") {
-            let event: String = buf.drain(..end + 2).collect();
-            for line in event.lines() {
-                if let Some(data) = line.strip_prefix("data: ") {
-                    // Horizon sends `"hello"` / `"byebye"` string frames; only objects are records.
-                    if let Ok(serde_json::Value::Object(_)) =
-                        serde_json::from_str::<serde_json::Value>(data)
-                    {
-                        let record: processor::Record = serde_json::from_str(data)?;
-                        processor::handle(pool, cfg, &record).await?;
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
+    url
 }

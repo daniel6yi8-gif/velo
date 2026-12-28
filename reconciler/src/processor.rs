@@ -64,12 +64,17 @@ pub fn classify(r: &Record, cfg: &Config) -> Option<Incoming> {
     })
 }
 
-pub async fn load_cursor(pool: &PgPool) -> Result<String> {
+pub async fn load_cursor(pool: &PgPool) -> Result<Option<String>> {
     let v: Option<String> =
         sqlx::query_scalar("SELECT value FROM reconciler_state WHERE key = 'cursor'")
             .fetch_optional(pool)
             .await?;
-    Ok(v.filter(|s| !s.is_empty()).unwrap_or_else(|| "now".into()))
+    Ok(v.filter(|s| !s.is_empty()))
+}
+
+pub async fn save_cursor(pool: &PgPool, cursor: &str) -> Result<()> {
+    sqlx::query(SAVE_CURSOR).bind(cursor).execute(pool).await?;
+    Ok(())
 }
 
 const SAVE_CURSOR: &str =
@@ -78,11 +83,7 @@ const SAVE_CURSOR: &str =
 
 pub async fn handle(pool: &PgPool, cfg: &Config, r: &Record) -> Result<()> {
     let Some(inc) = classify(r, cfg) else {
-        sqlx::query(SAVE_CURSOR)
-            .bind(&r.paging_token)
-            .execute(pool)
-            .await?;
-        return Ok(());
+        return save_cursor(pool, &r.paging_token).await;
     };
     let outcome = process(pool, r, &inc).await?;
     match outcome.as_str() {
@@ -119,25 +120,39 @@ pub async fn process(pool: &PgPool, r: &Record, inc: &Incoming) -> Result<String
     let mut invoice_id: Option<sqlx::types::Uuid> = None;
     if let Some(reference) = inc.reference {
         let row = sqlx::query(
-            "SELECT id, status, ($2::numeric >= gross_usdc) AS enough FROM invoices WHERE ref = $1 FOR UPDATE",
+            "SELECT id, status, gross_usdc::text AS gross FROM invoices WHERE ref = $1 FOR UPDATE",
         )
         .bind(reference)
-        .bind(&inc.amount)
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(row) = row {
             let id: sqlx::types::Uuid = row.get("id");
             let status: String = row.get("status");
-            let enough: bool = row.get("enough");
+            let gross: String = row.get("gross");
             invoice_id = Some(id);
+            // Must be its own statement, after the row lock: a subquery in the SELECT above would
+            // use a snapshot from before the wait and miss a partial payment committed meanwhile.
+            let (total, enough): (String, bool) = sqlx::query_as(
+                "SELECT t::text, t >= $3::numeric FROM (
+                   SELECT $2::numeric + COALESCE(SUM(amount_usdc), 0) AS t
+                   FROM payment_events WHERE invoice_id = $1 AND outcome = 'underpaid') s",
+            )
+            .bind(id)
+            .bind(&inc.amount)
+            .bind(&gross)
+            .fetch_one(&mut *tx)
+            .await?;
             // Money that arrives after expiry is still the merchant's money: an expired invoice can be paid.
             outcome = match (status.as_str(), enough) {
                 ("pending" | "expired", true) => "paid",
                 ("pending" | "expired", false) => "underpaid",
                 _ => "late",
             };
-            if outcome == "paid" {
-                mark_paid(&mut tx, id, event_id, r, inc).await?;
+            match outcome {
+                "paid" => mark_paid(&mut tx, id, event_id, r, inc, &total).await?,
+                // Status is unchanged; this tells the open checkout page to show what is left to pay.
+                "underpaid" => notify(&mut tx, id, &status, None).await?,
+                _ => {}
             }
         }
     }
@@ -161,6 +176,7 @@ async fn mark_paid(
     event_id: i64,
     r: &Record,
     inc: &Incoming,
+    total_paid: &str,
 ) -> Result<()> {
     sqlx::query("UPDATE invoices SET status = 'paid', paid_at = now(), tx_hash = $2 WHERE id = $1")
         .bind(id)
@@ -187,15 +203,25 @@ async fn mark_paid(
     )
     .bind(id)
     .bind(event_id)
-    .bind(&inc.amount)
+    .bind(total_paid)
     .bind(&inc.payer)
     .bind(&r.transaction_hash)
     .execute(&mut **tx)
     .await?;
-    // Delivered to API listeners only when this transaction commits.
-    sqlx::query("SELECT pg_notify('invoice_events', json_build_object('invoice_id', $1::uuid, 'status', 'paid', 'tx_hash', $2::text)::text)")
+    notify(tx, id, "paid", Some(&r.transaction_hash)).await
+}
+
+/// Delivered to API listeners only when this transaction commits.
+async fn notify(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: sqlx::types::Uuid,
+    status: &str,
+    tx_hash: Option<&str>,
+) -> Result<()> {
+    sqlx::query("SELECT pg_notify('invoice_events', json_build_object('invoice_id', $1::uuid, 'status', $2::text, 'tx_hash', $3::text)::text)")
         .bind(id)
-        .bind(&r.transaction_hash)
+        .bind(status)
+        .bind(tx_hash)
         .execute(&mut **tx)
         .await?;
     Ok(())
@@ -262,63 +288,191 @@ mod tests {
         assert!(classify(&rec(serde_json::json!({"type": "create_account"})), &cfg()).is_none());
     }
 
-    /// Money path against a real Postgres (migrated). Skipped unless TEST_DATABASE_URL is set.
+    /// A pending 10.75 USDC invoice for a fresh merchant with one webhook.
+    struct Fixture {
+        pool: PgPool,
+        suffix: String,
+        reference: i64,
+    }
+
+    impl Fixture {
+        async fn new(name: &str) -> Option<Self> {
+            let pool = PgPool::connect(&crate::test_db_url()?).await.unwrap();
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let suffix = format!("{name}{nanos}");
+            let merchant: sqlx::types::Uuid = sqlx::query_scalar(
+                "INSERT INTO merchants (email, password_hash, name) VALUES ($1, 'x', 'T') RETURNING id",
+            )
+            .bind(format!("{suffix}@example.com"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO webhooks (merchant_id, url, secret_enc) VALUES ($1, 'https://example.com/h', 'x')")
+                .bind(merchant).execute(&pool).await.unwrap();
+            let reference: i64 = sqlx::query_scalar(
+                "INSERT INTO invoices (merchant_id, amount_usdc, fee_usdc, gross_usdc, net_usdc, expires_at)
+                 VALUES ($1, 10, 0.75, 10.75, 10, now() + interval '1 hour') RETURNING ref")
+                .bind(merchant).fetch_one(&pool).await.unwrap();
+            Some(Self {
+                pool,
+                suffix,
+                reference,
+            })
+        }
+
+        async fn pay(&self, token: &str, amount: &str) -> Result<String> {
+            let r = rec(serde_json::json!({
+                "paging_token": format!("{}-{token}", self.suffix), "amount": amount,
+                "transaction": {"memo_type": "id", "memo": self.reference.to_string()}}));
+            process(&self.pool, &r, &classify(&r, &cfg()).unwrap()).await
+        }
+
+        async fn set_status(&self, status: &str) {
+            sqlx::query("UPDATE invoices SET status = $2 WHERE ref = $1")
+                .bind(self.reference)
+                .bind(status)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        }
+
+        /// (invoice status, ledger credits, webhook deliveries, payment events)
+        async fn state(&self) -> (String, i64, i64, i64) {
+            sqlx::query_as(
+                "SELECT i.status, (SELECT count(*) FROM ledger_entries WHERE invoice_id = i.id),
+                        (SELECT count(*) FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id WHERE w.merchant_id = i.merchant_id),
+                        (SELECT count(*) FROM payment_events WHERE invoice_id = i.id)
+                 FROM invoices i WHERE ref = $1")
+                .bind(self.reference).fetch_one(&self.pool).await.unwrap()
+        }
+
+        async fn webhook_paid_usdc(&self) -> String {
+            sqlx::query_scalar(
+                "SELECT d.payload->'data'->>'paid_usdc' FROM webhook_deliveries d
+                 JOIN webhooks w ON w.id = d.webhook_id JOIN invoices i ON i.merchant_id = w.merchant_id WHERE i.ref = $1")
+                .bind(self.reference).fetch_one(&self.pool).await.unwrap()
+        }
+    }
+
+    fn is(status: &str, credits: i64, deliveries: i64, events: i64) -> (String, i64, i64, i64) {
+        (status.into(), credits, deliveries, events)
+    }
+
     #[tokio::test]
-    async fn db_flow_paid_underpaid_duplicate_late() -> Result<()> {
-        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+    async fn full_payment_then_duplicate_then_second_payment() -> Result<()> {
+        let Some(f) = Fixture::new("full").await else {
             return Ok(());
         };
-        let pool = PgPool::connect(&url).await?;
-        let suffix = format!(
-            "{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_nanos()
-        );
-        let merchant: sqlx::types::Uuid = sqlx::query_scalar(
-            "INSERT INTO merchants (email, password_hash, name) VALUES ($1, 'x', 'T') RETURNING id",
-        )
-        .bind(format!("t{suffix}@example.com"))
-        .fetch_one(&pool)
-        .await?;
-        sqlx::query("INSERT INTO webhooks (merchant_id, url, secret_enc) VALUES ($1, 'https://example.com/h', 'x')")
-            .bind(merchant).execute(&pool).await?;
-        let reference: i64 = sqlx::query_scalar(
-            "INSERT INTO invoices (merchant_id, amount_usdc, fee_usdc, gross_usdc, net_usdc, expires_at)
-             VALUES ($1, 10, 0.75, 10.75, 10, now() + interval '1 hour') RETURNING ref")
-            .bind(merchant).fetch_one(&pool).await?;
-        let mk = |tok: &str, amount: &str| {
-            rec(serde_json::json!({
-            "paging_token": format!("{suffix}-{tok}"), "amount": amount,
-            "transaction": {"memo_type": "id", "memo": reference.to_string()}}))
+        assert_eq!(f.pay("a", "10.7500000").await?, "paid");
+        assert_eq!(f.pay("a", "10.7500000").await?, "duplicate");
+        assert_eq!(f.pay("b", "10.75").await?, "late");
+        assert_eq!(f.state().await, is("paid", 1, 1, 2));
+        assert_eq!(f.webhook_paid_usdc().await, "10.7500000");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn partials_add_up_to_the_exact_stroop() -> Result<()> {
+        let Some(f) = Fixture::new("partial").await else {
+            return Ok(());
         };
+        assert_eq!(f.pay("a", "10.0000000").await?, "underpaid");
+        assert_eq!(f.pay("b", "0.7499999").await?, "underpaid");
+        assert_eq!(f.state().await, is("pending", 0, 0, 2));
+        assert_eq!(f.pay("c", "0.0000001").await?, "paid");
+        assert_eq!(f.state().await, is("paid", 1, 1, 3));
+        assert_eq!(f.webhook_paid_usdc().await, "10.7500000");
+        Ok(())
+    }
 
-        let under = mk("a", "10.7499999");
-        assert_eq!(
-            process(&pool, &under, &classify(&under, &cfg()).unwrap()).await?,
-            "underpaid"
-        );
-        let ok = mk("b", "10.7500000");
-        assert_eq!(
-            process(&pool, &ok, &classify(&ok, &cfg()).unwrap()).await?,
-            "paid"
-        );
-        assert_eq!(
-            process(&pool, &ok, &classify(&ok, &cfg()).unwrap()).await?,
-            "duplicate"
-        );
-        let again = mk("c", "10.75");
-        assert_eq!(
-            process(&pool, &again, &classify(&again, &cfg()).unwrap()).await?,
-            "late"
-        );
+    #[tokio::test]
+    async fn replayed_partial_is_not_counted_twice() -> Result<()> {
+        let Some(f) = Fixture::new("replay").await else {
+            return Ok(());
+        };
+        assert_eq!(f.pay("a", "6").await?, "underpaid");
+        assert_eq!(f.pay("a", "6").await?, "duplicate");
+        assert_eq!(f.state().await, is("pending", 0, 0, 1));
+        Ok(())
+    }
 
-        let (status, credits, deliveries): (String, i64, i64) = sqlx::query_as(
-            "SELECT i.status, (SELECT count(*) FROM ledger_entries WHERE invoice_id = i.id),
-                    (SELECT count(*) FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id WHERE w.merchant_id = i.merchant_id)
-             FROM invoices i WHERE ref = $1")
-            .bind(reference).fetch_one(&pool).await?;
-        assert_eq!((status.as_str(), credits, deliveries), ("paid", 1, 1));
+    #[tokio::test]
+    async fn expired_invoice_can_be_completed_but_cancelled_cannot() -> Result<()> {
+        let Some(f) = Fixture::new("expired").await else {
+            return Ok(());
+        };
+        assert_eq!(f.pay("a", "5").await?, "underpaid");
+        f.set_status("expired").await;
+        assert_eq!(f.pay("b", "5.75").await?, "paid");
+        assert_eq!(f.state().await, is("paid", 1, 1, 2));
+
+        let f = Fixture::new("cancelled").await.unwrap();
+        f.set_status("cancelled").await;
+        assert_eq!(f.pay("a", "10.75").await?, "late");
+        assert_eq!(f.state().await, is("cancelled", 0, 0, 1));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn concurrent_duplicates_credit_once() -> Result<()> {
+        let Some(f) = Fixture::new("dup").await else {
+            return Ok(());
+        };
+        let all = futures_util::future::join_all((0..8).map(|_| f.pay("a", "10.75"))).await;
+        let all: Vec<String> = all.into_iter().collect::<Result<_>>()?;
+        assert_eq!(all.iter().filter(|o| *o == "paid").count(), 1);
+        assert_eq!(all.iter().filter(|o| *o == "duplicate").count(), 7);
+        assert_eq!(f.state().await, is("paid", 1, 1, 1));
+        Ok(())
+    }
+
+    /// Two halves racing for the row lock: the loser must see the winner's committed partial.
+    #[tokio::test]
+    async fn concurrent_halves_always_complete_the_invoice() -> Result<()> {
+        for i in 0..10 {
+            let Some(f) = Fixture::new(&format!("halves{i}-")).await else {
+                return Ok(());
+            };
+            let (a, b) = tokio::join!(f.pay("a", "5.375"), f.pay("b", "5.375"));
+            let mut got = [a?, b?];
+            got.sort();
+            assert_eq!(got, ["paid", "underpaid"]);
+            assert_eq!(f.state().await, is("paid", 1, 1, 2));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn partial_notifies_with_the_current_status() -> Result<()> {
+        let Some(f) = Fixture::new("notify").await else {
+            return Ok(());
+        };
+        let id: sqlx::types::Uuid = sqlx::query_scalar("SELECT id FROM invoices WHERE ref = $1")
+            .bind(f.reference)
+            .fetch_one(&f.pool)
+            .await?;
+        let mut l = sqlx::postgres::PgListener::connect_with(&f.pool).await?;
+        l.listen("invoice_events").await?;
+        f.pay("a", "1").await?;
+        f.pay("b", "9.75").await?;
+        let mut got = Vec::new();
+        while got.len() < 2 {
+            let n = tokio::time::timeout(std::time::Duration::from_secs(5), l.recv()).await??;
+            let v: serde_json::Value = serde_json::from_str(n.payload())?;
+            if v["invoice_id"] == id.to_string() {
+                got.push((v["status"].clone(), v["tx_hash"].clone()));
+            }
+        }
+        assert_eq!(
+            got,
+            [
+                ("pending".into(), serde_json::Value::Null),
+                ("paid".into(), "abc".into())
+            ]
+        );
         Ok(())
     }
 }
