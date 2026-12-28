@@ -19,17 +19,18 @@ export default function Dashboard() {
   const [error, setError] = useState('');
   const [listError, setListError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [more, setMore] = useState(false);
   const wanted = useRef(''); // ignore a slow response for a filter the user already left
 
   const load = useCallback(async (after: string | null) => {
-    wanted.current = status; setListError('');
+    wanted.current = status; setListError(''); setMore(true);
     try {
       const q = new URLSearchParams({ limit: '20', ...(status && { status }), ...(after && { cursor: after }) });
       const r = await api<{ data: Invoice[]; next_cursor: string | null }>(`/invoices?${q}`);
       if (wanted.current !== status) return;
       setRows((prev) => (after ? [...(prev ?? []), ...r.data] : r.data));
       setCursor(r.next_cursor);
-    } catch (e) { setListError(errMsg(e)); }
+    } catch (e) { setListError(errMsg(e)); } finally { setMore(false); }
   }, [status]);
   useEffect(() => { void load(null); }, [load]);
 
@@ -96,7 +97,7 @@ export default function Dashboard() {
                 <td className="hide-s">{when(r.created_at)}</td>
               </tr>))}</tbody>
           </table>)}
-      {cursor && rows && <p><button onClick={() => load(cursor)}>Load more</button></p>}
+      {cursor && rows && <p><button disabled={more} onClick={() => load(cursor)}>Load more</button></p>}
     </>
   );
 }

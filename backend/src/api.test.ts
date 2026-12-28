@@ -279,10 +279,10 @@ suite('api', () => {
 
     test('unknown outcome: released only after the network clock passes the time bound', async () => {
       const m = await ambiguous();
-      ledgerClosedAt = new Date(Date.now() + 100_000);
+      ledgerClosedAt = new Date(Date.now() + 3600_000);
       await settlement.resolveSubmitting();
       expect((await m.unsettled()).unsettled_usdc).toBe('0');
-      ledgerClosedAt = new Date(Date.now() + 200_000);
+      ledgerClosedAt = new Date(Date.now() + 3600_000 + 200_000);
       await settlement.resolveSubmitting();
       expect(await m.unsettled()).toMatchObject({ unsettled_usdc: '10.0000000', data: [{ status: 'failed' }] });
     });

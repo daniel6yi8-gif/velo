@@ -75,7 +75,7 @@ Set `RESEND_API_KEY` and `EMAIL_FROM` together, or remove both from `railway.ts`
 Point an uptime checker at `https://<web-domain>/api/health` and alert on the **body**, since it returns 200 even when these are wrong:
 
 - `reconciler` is not `ok`: payments aren't being picked up. They aren't lost; the reconciler resumes from its saved cursor. Read its logs. A record it can't process also shows up here, on purpose.
-- `settlements_stuck` is above 0: a payout has had no final answer from the chain for 30 minutes. The API re-checks every 5 minutes and settles it by itself, so this means Horizon is unreachable or something is wrong. Look up its `tx_hash` on-chain before touching it. Never resend by hand.
+- `settlements_stuck` is above 0: a payout has had no final answer from the chain for 2 hours. The API re-checks every 5 minutes and settles it by itself, so this means Horizon is unreachable or something is wrong. Look up its `tx_hash` on-chain before touching it. Never resend by hand.
 
 Also search the reconciler logs for `payment needs attention` (underpaid, late or unmatched money).
 

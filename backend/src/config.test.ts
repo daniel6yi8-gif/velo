@@ -15,5 +15,6 @@ test.each([
   ['treasury secret of another account', { TREASURY_SECRET: Keypair.random().secret() }, 'TREASURY_SECRET'],
   ['private webhooks in production', { NODE_ENV: 'production', WEBHOOK_ALLOW_PRIVATE: 'true' }, 'WEBHOOK_ALLOW_PRIVATE'],
   ['half-configured email', { RESEND_API_KEY: 're_x' }, 'EMAIL_FROM'],
+  ['the public placeholder secret', { JWT_SECRET: 'replace-with-openssl-rand-hex-32' }, 'JWT_SECRET'],
   ['placeholder treasury', { TREASURY_PUBLIC_KEY: 'G...' }, 'TREASURY_PUBLIC_KEY'],
 ])('refuses %s', (_n, env, path) => expect(problem(env)).toContain(path));

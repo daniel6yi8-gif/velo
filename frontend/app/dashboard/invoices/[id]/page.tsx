@@ -37,7 +37,7 @@ export default function InvoicePage() {
 
   async function cancel() {
     setBusy(true); setError('');
-    try { await api(`/invoices/${id}/cancel`, { method: 'POST' }); await load(); } catch (e) { setError(errMsg(e)); await load(); } finally { setBusy(false); setConfirming(false); }
+    try { await api(`/invoices/${id}/cancel`, { method: 'POST' }); await load(); } catch (e) { await load(); setError(errMsg(e)); } finally { setBusy(false); setConfirming(false); }
   }
 
   const back = <p><Link href="/dashboard">← All invoices</Link></p>;
@@ -83,11 +83,11 @@ export default function InvoicePage() {
         </table></div>
       ) : <p className="muted">{pending ? 'None yet. This page updates by itself when a payment arrives.' : 'None.'}</p>}
 
-      {pending && (<>
+      {pending && !partial && (<>
         <h2>Cancel</h2>
         {confirming ? (
           <div className="card" role="group" aria-label="Confirm cancellation">
-            <p>Cancel this invoice? The link stops accepting payments, and this can’t be undone.{partial && ` The ${fmt(received)} USDC already received will not be refunded automatically.`}</p>
+            <p>Cancel this invoice? The link stops accepting payments, and this can’t be undone.</p>
             <div className="actions"><button className="primary" autoFocus disabled={busy} onClick={cancel}>{busy ? 'Cancelling…' : 'Cancel invoice'}</button><button disabled={busy} onClick={() => setConfirming(false)}>Keep it</button></div>
           </div>
         ) : <button onClick={() => setConfirming(true)}>Cancel invoice…</button>}

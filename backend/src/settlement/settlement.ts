@@ -51,6 +51,8 @@ export class SettlementService {
   private async resolve(s: { id: string; tx_hash: string | null; tx_valid_until: Date | null; old: boolean }) {
     // No hash saved means nothing was ever submitted: settleMerchant saves it first, and only while the row is still 'submitting'.
     if (!s.tx_hash) return s.old ? this.release(s.id, 'never submitted', null) : undefined;
+    // The two answers can come from different Horizon nodes, so wait an hour: a node that far behind is not serving traffic,
+    // and releasing late costs nothing (payouts run daily) while releasing wrongly pays twice.
     // Read the ledger clock BEFORE looking the transaction up: if that ledger closed after the transaction's
     // time bound and the transaction still isn't there, it can never be applied.
     const ledger = await horizonGet<{ _embedded: { records: { closed_at: string }[] } }>('/ledgers?order=desc&limit=1');
@@ -58,7 +60,7 @@ export class SettlementService {
     if (tx?.successful) return this.complete(s.id);
     if (tx) return this.release(s.id, 'transaction failed on chain', s.tx_hash);
     const closed = Date.parse(ledger?._embedded.records[0]?.closed_at ?? '');
-    if (s.tx_valid_until && closed > s.tx_valid_until.getTime() + 60_000) await this.release(s.id, 'transaction expired without reaching the chain', s.tx_hash);
+    if (s.tx_valid_until && closed > s.tx_valid_until.getTime() + 3600_000) await this.release(s.id, 'transaction expired without reaching the chain', s.tx_hash);
   }
 
   private async complete(id: string) {

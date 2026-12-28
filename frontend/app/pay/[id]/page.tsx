@@ -32,7 +32,8 @@ async function payWithFreighter(inv: Invoice) {
   let res: Response;
   try { res = await fetch(`${HORIZON[inv.network]}/transactions`, { method: 'POST', body: new URLSearchParams({ tx: signed.signedTxXdr }) }); }
   catch { return; } // signed and possibly sent: treat as sent, never invite a second payment
-  if (res.status !== 400) return; // 200 is accepted; a 5xx or timeout may still land on the ledger
+  if (res.ok || res.status >= 500 || res.status === 408) return; // accepted, or it may still land on the ledger
+  if (res.status !== 400) throw new Error('Stellar’s server is busy, so nothing was sent. Wait a minute and try again.');
   const codes = (await res.json().catch(() => null))?.extras?.result_codes;
   const ops: string[] = codes?.operations ?? [];
   throw new Error(ops.includes('op_underfunded') ? 'This account doesn’t have enough USDC.'
@@ -57,7 +58,7 @@ export default function Checkout() {
     try {
       const i = await api<Invoice>(`/public/invoices/${id}`);
       const key = `${i.status}|${i.received_usdc}`;
-      if (seen.current && seen.current !== key) setSent(false); // our payment, or someone's, was counted
+      if (seen.current && seen.current.split('|')[1] !== i.received_usdc) setSent(false); // our payment, or someone's, was counted
       seen.current = key;
       setInv(i); setError('');
     } catch (e) {
@@ -115,7 +116,8 @@ export default function Checkout() {
   const received = toStroops(inv.received_usdc);
   const partial = received > 0n && s !== 'paid';
   const left = now ? new Date(inv.expires_at).getTime() - now : null;
-  const open = s === 'pending' && (left === null || left > 0);
+  const open = s === 'pending'; // the server decides; the payer's clock may be wrong and only drives the countdown
+  const confirming = sent && (open || s === 'expired'); // a payment in flight still counts after expiry
   return (
     <>
       {!embedded && <header className="bar"><div><Logo /></div></header>}
@@ -139,17 +141,17 @@ export default function Checkout() {
               <p className="center no-print"><button className="link" onClick={() => window.print()}>Print receipt</button></p>
             </div>)}
           {partial && s === 'pending' && <p className="notice"><strong>{fmt(received)} USDC received.</strong> Pay the remaining {fmt(inv.remaining_usdc)} to complete this invoice.</p>}
-          {!open && s !== 'paid' && (
+          {!open && !confirming && s !== 'paid' && (
             <div className="card"><h3>This invoice {s === 'cancelled' ? 'was cancelled' : 'has expired'}</h3>
               <p>Don’t send a payment. Ask {inv.merchant_name} for a new link.</p>
               {partial && <p>{fmt(received)} USDC was already received for it. Ask {inv.merchant_name} about that payment.</p>}
             </div>)}
-          {sent && open && <p className="notice"><strong>Payment sent.</strong> Waiting for Stellar to confirm it. Don’t pay again; this page will update.</p>}
+          {confirming && <p className="notice"><strong>Payment sent.</strong> Waiting for Stellar to confirm it. Don’t pay again; this page will update.</p>}
         </div>
 
         {open && (
           <>
-            <div className="status-line"><span>{live ? 'Waiting for payment' : 'Reconnecting…'}</span>{left !== null && <span>Expires in <span className="mono" role="timer">{countdown(left)}</span></span>}</div>
+            <div className="status-line"><span>{live ? 'Waiting for payment' : 'Reconnecting…'}</span>{left !== null && left > 0 && <span>Expires in <span className="mono" role="timer">{countdown(left)}</span></span>}</div>
             {!sent && (<>
               <button className="primary full" style={{ marginTop: 0 }} onClick={pay} disabled={busy}>{busy ? 'Continue in Freighter…' : 'Pay with Freighter'}</button>
               {error && (error === NO_WALLET

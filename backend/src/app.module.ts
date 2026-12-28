@@ -20,7 +20,7 @@ class HealthController {
     const db_ms = Date.now() - t;
     const r = await this.db.one(
       `SELECT (SELECT extract(epoch FROM now() - updated_at)::int FROM reconciler_state WHERE key = 'heartbeat') AS beat,
-              (SELECT count(*)::int FROM settlements WHERE status = 'submitting' AND created_at < now() - interval '30 minutes') AS stuck`);
+              (SELECT count(*)::int FROM settlements WHERE status = 'submitting' AND created_at < now() - interval '2 hours') AS stuck`);
     // Always 200 while the API itself works: a platform health check must not restart the API because the reconciler is down.
     return { status: 'ok', db_ms, reconciler: r.beat === null ? 'unknown' : r.beat > 120 ? 'stale' : 'ok', reconciler_heartbeat_age_s: r.beat, settlements_stuck: r.stuck };
   }

@@ -9,7 +9,7 @@ export const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(3001),
   DATABASE_URL: z.string().min(1),
-  JWT_SECRET: z.string().min(32),
+  JWT_SECRET: z.string().min(32).refine((v) => !v.startsWith('replace-with'), 'is still the placeholder; run openssl rand -hex 32'),
   DATA_ENC_KEY: z.string().refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64'),
   CORS_ORIGINS: z.string().default('http://localhost:3000'),
   COOKIE_DOMAIN: z.string().optional(),
