@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api, ApiError, errMsg } from './api';
+import { safeNext } from './next';
 import { Logo } from './ui';
 
 export function AuthShell({ title, children }: { title: string; children: React.ReactNode }) {
@@ -27,8 +28,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
     setBusy(true); setError('');
     try {
       await api(`/auth/${mode}`, { method: 'POST', json });
-      const next = new URLSearchParams(location.search).get('next');
-      router.push(next && /^\/dashboard(\/|$)/.test(next) ? next : '/dashboard');
+      router.push(safeNext(new URLSearchParams(location.search).get('next'), location.origin));
     } catch (err) {
       setError(err instanceof ApiError && err.status === 401 ? 'That email and password don’t match an account.'
         : err instanceof ApiError && err.status === 409 ? 'That email already has an account. Log in instead.' : errMsg(err));
