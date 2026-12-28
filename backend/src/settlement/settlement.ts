@@ -1,10 +1,10 @@
 import { Controller, Get, Injectable, Logger, UseGuards } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { Keypair, Memo, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
+import { Account, Keypair, Memo, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
 import { AuthGuard, CurrentMerchant, Merchant } from '../auth/auth';
 import { config } from '../config';
 import { Db } from '../db';
-import { horizon, passphrase, usdc } from '../stellar';
+import { horizon, horizonGet, loadAccount, passphrase, usdc } from '../stellar';
 
 @Controller('settlements')
 @UseGuards(AuthGuard)
@@ -21,8 +21,8 @@ export class SettlementsController {
 
 /** Pays each merchant's unsettled net balance from the treasury.
  * Money safety: ledger rows are attached to the settlement BEFORE submitting, so a balance can never be paid twice.
- * A definite Horizon rejection releases them for the next run; an ambiguous failure (timeout/5xx) leaves the settlement
- * in 'submitting' for a human to reconcile against the chain — never auto-retried. */
+ * A definite Horizon rejection releases them for the next run. An ambiguous failure (timeout/5xx/crash) stays 'submitting'
+ * until resolveSubmitting() gets a final answer from the chain; it is never resubmitted. */
 @Injectable()
 export class SettlementService {
   private log = new Logger('Settlement');
@@ -32,6 +32,48 @@ export class SettlementService {
   async runDaily() {
     if (!config().TREASURY_SECRET) return this.log.warn('TREASURY_SECRET not set; skipping settlement run');
     await this.settleAll();
+  }
+
+  /** Finishes settlements whose outcome was unknown, using the chain as the source of truth. */
+  @Cron('*/5 * * * *')
+  async resolveSubmitting() {
+    const open = await this.db.query<{ id: string; tx_hash: string | null; tx_valid_until: Date | null; old: boolean }>(
+      `SELECT id, tx_hash, tx_valid_until, created_at < now() - interval '10 minutes' AS old FROM settlements WHERE status = 'submitting' ORDER BY created_at LIMIT 50`);
+    for (const s of open) {
+      try {
+        await this.resolve(s);
+      } catch (e) {
+        this.log.warn(`settlement ${s.id}: could not resolve yet: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  private async resolve(s: { id: string; tx_hash: string | null; tx_valid_until: Date | null; old: boolean }) {
+    // No hash saved means nothing was ever submitted: settleMerchant saves it first, and only while the row is still 'submitting'.
+    if (!s.tx_hash) return s.old ? this.release(s.id, 'never submitted', null) : undefined;
+    // Read the ledger clock BEFORE looking the transaction up: if that ledger closed after the transaction's
+    // time bound and the transaction still isn't there, it can never be applied.
+    const ledger = await horizonGet<{ _embedded: { records: { closed_at: string }[] } }>('/ledgers?order=desc&limit=1');
+    const tx = await horizonGet<{ successful: boolean }>(`/transactions/${s.tx_hash}`);
+    if (tx?.successful) return this.complete(s.id);
+    if (tx) return this.release(s.id, 'transaction failed on chain', s.tx_hash);
+    const closed = Date.parse(ledger?._embedded.records[0]?.closed_at ?? '');
+    if (s.tx_valid_until && closed > s.tx_valid_until.getTime() + 60_000) await this.release(s.id, 'transaction expired without reaching the chain', s.tx_hash);
+  }
+
+  private async complete(id: string) {
+    const row = await this.db.one(`UPDATE settlements SET status = 'completed', error = NULL, settled_at = now() WHERE id = $1 AND status = 'submitting' RETURNING amount_usdc, destination, tx_hash`, [id]);
+    if (row) this.log.log(`settlement ${id}: ${row.amount_usdc} USDC -> ${row.destination} tx ${row.tx_hash}`);
+  }
+
+  /** Definitely not applied on-chain: give the balance back to the next run. `hash` must still match, so a payout that has moved on is left alone. */
+  private async release(id: string, error: string, hash: string | null) {
+    const released = await this.db.tx(async (c) => {
+      const { rowCount } = await c.query(`UPDATE settlements SET status = 'failed', error = $2 WHERE id = $1 AND status = 'submitting' AND tx_hash IS NOT DISTINCT FROM $3`, [id, error, hash]);
+      if (rowCount) await c.query('UPDATE ledger_entries SET settlement_id = NULL WHERE settlement_id = $1', [id]);
+      return Boolean(rowCount);
+    });
+    if (released) this.log.error(`settlement ${id} failed, balance released: ${error}`);
   }
 
   async settleAll() {
@@ -60,34 +102,31 @@ export class SettlementService {
     let txHash: string | undefined;
     try {
       const kp = Keypair.fromSecret(config().TREASURY_SECRET!);
-      const account = await horizon().loadAccount(kp.publicKey());
-      const tx = new TransactionBuilder(account, { fee: '1000', networkPassphrase: passphrase() })
+      const account = await loadAccount(kp.publicKey());
+      if (!account) throw new Error('treasury account not found');
+      const tx = new TransactionBuilder(new Account(kp.publicKey(), account.sequence), { fee: '1000', networkPassphrase: passphrase() })
         .addOperation(Operation.payment({ destination, asset: usdc(), amount: s.amount }))
         .addMemo(Memo.hash(Buffer.from(s.id.replace(/-/g, '').padEnd(64, '0'), 'hex')))
         .setTimeout(120)
         .build();
       tx.sign(kp);
-      txHash = Buffer.from(tx.hash()).toString('hex');
-      await this.db.query('UPDATE settlements SET tx_hash = $2 WHERE id = $1', [s.id, txHash]);
+      const hash = Buffer.from(tx.hash()).toString('hex');
+      const claimed = await this.db.one(`UPDATE settlements SET tx_hash = $2, tx_valid_until = to_timestamp($3) WHERE id = $1 AND status = 'submitting' RETURNING id`, [s.id, hash, Number(tx.timeBounds!.maxTime)]);
+      if (!claimed) return { id: s.id, status: 'failed', error: 'released before it was submitted' };
+      txHash = hash;
       await horizon().submitTransaction(tx);
-      await this.db.query(`UPDATE settlements SET status = 'completed', settled_at = now() WHERE id = $1`, [s.id]);
-      this.log.log(`settlement ${s.id}: ${s.amount} USDC -> ${destination} tx ${txHash}`);
+      await this.complete(s.id);
       return { id: s.id, status: 'completed', tx_hash: txHash };
     } catch (e: any) {
       const status = e?.response?.status;
       const codes = e?.response?.data?.extras?.result_codes;
       const msg = codes ? JSON.stringify(codes) : String(e?.message ?? e);
       if (status === 400 || !txHash) {
-        // Definitely not applied on-chain: release the balance for the next run.
-        await this.db.tx(async (c) => {
-          await c.query(`UPDATE settlements SET status = 'failed', error = $2 WHERE id = $1`, [s.id, msg]);
-          await c.query('UPDATE ledger_entries SET settlement_id = NULL WHERE settlement_id = $1', [s.id]);
-        });
-        this.log.error(`settlement ${s.id} failed: ${msg}`);
+        await this.release(s.id, msg, txHash ?? null);
         return { id: s.id, status: 'failed', error: msg };
       }
-      await this.db.query('UPDATE settlements SET error = $2 WHERE id = $1', [s.id, `AMBIGUOUS, check tx ${txHash} on-chain: ${msg}`]);
-      this.log.error(`settlement ${s.id} AMBIGUOUS (tx ${txHash}); needs manual reconciliation: ${msg}`);
+      await this.db.query('UPDATE settlements SET error = $2 WHERE id = $1', [s.id, `waiting for the network to confirm: ${msg}`]);
+      this.log.error(`settlement ${s.id} AMBIGUOUS (tx ${txHash}); will be resolved from the chain: ${msg}`);
       return { id: s.id, status: 'submitting', tx_hash: txHash, error: msg };
     }
   }

@@ -5,7 +5,7 @@ import { AuthGuard, CurrentMerchant, Merchant } from '../auth/auth';
 import { config } from '../config';
 import { Db } from '../db';
 import { decrypt, encrypt, randomToken, signWebhook } from '../lib/crypto';
-import { assertPublicUrl } from '../lib/ssrf';
+import { assertPublicUrl, postPublic } from '../lib/ssrf';
 import { parse } from '../lib/validate';
 
 const Create = z.object({
@@ -90,17 +90,11 @@ export class WebhookWorker {
     if (!d.active) error = 'endpoint disabled';
     else {
       try {
-        if (!config().WEBHOOK_ALLOW_PRIVATE) await assertPublicUrl(d.url);
         const body = JSON.stringify(d.payload);
-        const res = await fetch(d.url, {
-          method: 'POST',
-          redirect: 'error',
-          signal: AbortSignal.timeout(10_000),
-          headers: { 'content-type': 'application/json', 'user-agent': 'Velo-Webhooks/1', 'x-velo-event': d.event_type, 'x-velo-delivery': String(d.id), 'x-velo-signature': signWebhook(body, decrypt(d.secret_enc, config().DATA_ENC_KEY)) },
-          body,
-        });
-        status = res.status;
-        if (!res.ok) error = `HTTP ${res.status}`;
+        status = await postPublic(d.url, {
+          'content-type': 'application/json', 'user-agent': 'Velo-Webhooks/1', 'x-velo-event': d.event_type, 'x-velo-delivery': String(d.id), 'x-velo-signature': signWebhook(body, decrypt(d.secret_enc, config().DATA_ENC_KEY)),
+        }, body, { allowPrivate: config().WEBHOOK_ALLOW_PRIVATE });
+        if (status < 200 || status > 299) error = `HTTP ${status}`;
       } catch (e) {
         error = (e as Error).message.slice(0, 500);
       }

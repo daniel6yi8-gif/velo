@@ -5,6 +5,8 @@ export interface Invoice {
   id: string; description: string; amount_usdc: string; fee_usdc: string; gross_usdc: string; net_usdc: string;
   ref: string; status: InvoiceStatus; expires_at: string; paid_at: string | null; tx_hash: string | null; created_at: string;
   payment_url?: string;
+  /** Only on get(). */
+  received_usdc?: string; remaining_usdc?: string;
 }
 export interface VeloClientConfig { apiKey: string; baseUrl?: string; fetch?: typeof fetch }
 export interface WebhookEvent { id: string; type: 'invoice.paid'; created: number; data: Record<string, unknown> }
@@ -22,10 +24,10 @@ export class VeloClient {
     this.f = cfg.fetch ?? fetch;
   }
 
-  private async req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async req<T>(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<T> {
     const res = await this.f(this.base + path, {
       method,
-      headers: { authorization: `Bearer ${this.cfg.apiKey}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: { authorization: `Bearer ${this.cfg.apiKey}`, ...(body ? { 'content-type': 'application/json' } : {}), ...extra },
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = res.status === 204 ? undefined : await res.json().catch(() => undefined);
@@ -34,7 +36,9 @@ export class VeloClient {
   }
 
   invoices = {
-    create: (p: { amount_usdc: string; description?: string; expires_in_minutes?: number }) => this.req<Invoice>('POST', '/invoices', p),
+    /** Pass an idempotencyKey (e.g. your order id) so a retried request returns the same invoice instead of creating a second one. */
+    create: (p: { amount_usdc: string; description?: string; expires_in_minutes?: number }, opts: { idempotencyKey?: string } = {}) =>
+      this.req<Invoice>('POST', '/invoices', p, opts.idempotencyKey ? { 'idempotency-key': opts.idempotencyKey } : {}),
     get: (id: string) => this.req<Invoice>('GET', `/invoices/${encodeURIComponent(id)}`),
     list: (p: { limit?: number; cursor?: string; status?: InvoiceStatus } = {}) =>
       this.req<{ data: Invoice[]; next_cursor: string | null }>('GET', `/invoices?${new URLSearchParams(Object.entries(p).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))}`),

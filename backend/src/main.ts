@@ -1,18 +1,17 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import cookieParser from 'cookie-parser';
-import helmet from 'helmet';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { config } from './config';
+import { setup } from './setup';
 
 async function bootstrap() {
   const c = config();
-  const app = await NestFactory.create(AppModule);
-  app.use(helmet());
-  app.use(cookieParser());
-  app.enableCors({ origin: c.CORS_ORIGINS.split(',').map((s) => s.trim()), credentials: true });
+  // forceCloseConnections: open checkout SSE streams would otherwise block shutdown on every deploy.
+  const app = setup(await NestFactory.create<NestExpressApplication>(AppModule, { forceCloseConnections: true }));
   app.enableShutdownHooks();
   await app.listen(c.PORT);
   console.log(`velo api listening on :${c.PORT} (${c.STELLAR_NETWORK})`);
+  if (!c.RESEND_API_KEY) console.warn('RESEND_API_KEY not set: password reset emails are not sent');
 }
 void bootstrap();
