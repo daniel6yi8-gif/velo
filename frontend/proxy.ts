@@ -19,7 +19,7 @@ function csp(nonce: string, framable: boolean) {
     `style-src 'self' 'unsafe-inline'`,
     `img-src 'self' data:`,
     `font-src 'self'`,
-    `connect-src 'self' https://horizon-testnet.stellar.org https://horizon.stellar.org${DEV ? ' ws:' : ''}`,
+    `connect-src 'self' https://horizon-testnet.stellar.org https://horizon.stellar.org https://soroban-testnet.stellar.org${DEV ? ' ws:' : ''}`,
     `object-src 'none'`,
     `base-uri 'none'`,
     `form-action 'self'`,

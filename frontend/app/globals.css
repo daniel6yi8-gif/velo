@@ -132,3 +132,11 @@ details { border-bottom: 1px solid var(--line); } summary { cursor: pointer; pad
 }
 @media (prefers-reduced-motion: reduce) { .check { animation: none; } }
 @media print { .bar, .no-print { display: none !important; } }
+
+/* paid by default (prototype) */
+textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--field); border-radius: 4px; font: inherit; color: inherit; resize: vertical; }
+.job { max-width: 540px; } .job .lede { font-size: 19px; margin: 0 0 20px; } .job .lines { white-space: pre-line; } .job .plain { padding-left: 20px; } .job .plain li { margin: 8px 0; }
+.job .shout { font-size: clamp(56px, 17vw, 88px); line-height: .95; letter-spacing: -.05em; margin: 4px 0 12px; }
+.job .clip { max-height: 4.8em; overflow: auto; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.person { border: 1px solid var(--line); border-radius: 6px; padding: 0 16px 12px; margin: 16px 0; min-width: 0; } .person legend { font-weight: 600; padding: 0 6px; margin-left: -6px; }

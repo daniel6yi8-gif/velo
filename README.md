@@ -93,6 +93,13 @@ const event = VeloClient.webhooks.construct(rawBody, req.headers['x-velo-signatu
 - **Webhooks use an outbox.** Delivery rows are written in the same transaction as the payment, leased with `FOR UPDATE SKIP LOCKED`, and sent only to the public IP that was checked. Redirects are not followed.
 - **A leaked API key can't redirect payouts.** Payout address, API keys and passwords need a dashboard session.
 
+## Prototype: paid by default
+
+A separate experiment, testnet only, at `/job/new`. A client locks the full price before work starts; after delivery, silence means everyone on the job is paid in one transaction. `contract/` holds the money (no admin, no upgrades), the offer travels in the link, and no Velo server is involved.
+
+- `scripts/jobs-testnet.sh` proves the contract live. `NEXT_PUBLIC_JOBS_CONTRACT` points the web app at another deployment.
+- Not audited. Known gaps: a dispute the arbiter never answers stays locked, nobody is notified, and someone has to press "Pay everyone now".
+
 ## Deliberately not built
 
 The founders' bible asked for more than this. These were cut on purpose:

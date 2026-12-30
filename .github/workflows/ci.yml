@@ -40,6 +40,14 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci && npm test
         working-directory: sdk
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "clippy, rustfmt" }
+      - run: cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
+        working-directory: contract
   images:
     runs-on: ubuntu-latest
     strategy:
