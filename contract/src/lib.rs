@@ -1,0 +1,329 @@
+//! Paid by default. A client locks the full price before work starts. Once the lead worker marks the job
+//! delivered, a review clock runs; if the client says nothing, anyone can release and every payee is paid
+//! in one transaction. There is no admin, no upgrade and no way for Velo to move the money: the arbiter can
+//! only split a job the client has objected to, and only between that job's payees and its client.
+#![no_std]
+use soroban_sdk::{
+    contract, contracterror, contractevent, contractimpl, contracttype, token::TokenClient,
+    Address, BytesN, Env, Vec,
+};
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    NotFound = 1,
+    BadTerms = 2,
+    WrongStatus = 3,
+    TooEarly = 4,
+    TooLate = 5,
+    NotAParty = 6,
+    AlreadyPaid = 7,
+}
+
+#[contracttype]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Status {
+    Funded = 0,
+    Delivered = 1,
+    Disputed = 2,
+    Released = 3,
+    Refunded = 4,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Share {
+    pub to: Address,
+    pub amount: i128,
+    pub paid: bool,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Job {
+    pub client: Address,
+    /// The first share is the lead worker, who marks the job delivered.
+    pub shares: Vec<Share>,
+    pub total: i128,
+    /// sha256 of the off-chain description both sides saw.
+    pub terms: BytesN<32>,
+    pub deliver_by: u64,
+    pub review_secs: u64,
+    /// When silence becomes consent. 0 until delivered.
+    pub release_at: u64,
+    pub status: Status,
+}
+
+#[contracttype]
+enum Key {
+    Token,
+    Arbiter,
+    Next,
+    Job(u64),
+}
+
+#[contractevent]
+pub struct Changed {
+    #[topic]
+    pub id: u64,
+    pub status: Status,
+}
+
+const MAX_SHARES: u32 = 8;
+const MAX_TOTAL: i128 = 1_000_000 * 10_000_000; // 1M USDC; also keeps amount * total far inside i128
+const HOUR: u64 = 3600;
+const DAY: u64 = 24 * HOUR;
+
+#[contract]
+pub struct Jobs;
+
+#[contractimpl]
+impl Jobs {
+    pub fn __constructor(env: Env, token: Address, arbiter: Address) {
+        env.storage().instance().set(&Key::Token, &token);
+        env.storage().instance().set(&Key::Arbiter, &arbiter);
+    }
+
+    /// The client locks the whole price. Terms can never change afterwards.
+    pub fn fund(
+        env: Env,
+        client: Address,
+        payees: Vec<(Address, i128)>,
+        terms: BytesN<32>,
+        deliver_by: u64,
+        review_secs: u64,
+    ) -> Result<u64, Error> {
+        client.require_auth();
+        let now = env.ledger().timestamp();
+        if payees.is_empty()
+            || payees.len() > MAX_SHARES
+            || deliver_by <= now
+            || deliver_by > now + 365 * DAY
+            || !(60..=30 * DAY).contains(&review_secs)
+        {
+            return Err(Error::BadTerms);
+        }
+        let mut shares = Vec::new(&env);
+        let mut total: i128 = 0;
+        for (to, amount) in payees.iter() {
+            if amount <= 0
+                || amount > MAX_TOTAL
+                || to == client
+                || to == env.current_contract_address()
+            {
+                return Err(Error::BadTerms);
+            }
+            total += amount;
+            shares.push_back(Share {
+                to,
+                amount,
+                paid: false,
+            });
+        }
+        if total > MAX_TOTAL {
+            return Err(Error::BadTerms);
+        }
+        let id: u64 = env.storage().instance().get(&Key::Next).unwrap_or(1);
+        env.storage().instance().set(&Key::Next, &(id + 1));
+        let job = Job {
+            client: client.clone(),
+            shares,
+            total,
+            terms,
+            deliver_by,
+            review_secs,
+            release_at: 0,
+            status: Status::Funded,
+        };
+        save(&env, id, &job);
+        token(&env).transfer(&client, env.current_contract_address(), &total);
+        Ok(id)
+    }
+
+    /// The lead worker hands over the work; the review clock starts.
+    pub fn deliver(env: Env, id: u64) -> Result<(), Error> {
+        let mut job = load(&env, id)?;
+        lead(&job).require_auth();
+        expect(&job, &[Status::Funded])?;
+        let now = env.ledger().timestamp();
+        if now > job.deliver_by {
+            return Err(Error::TooLate);
+        }
+        job.release_at = now + job.review_secs;
+        job.status = Status::Delivered;
+        save(&env, id, &job);
+        Ok(())
+    }
+
+    /// The client accepts, at any point before the money has moved. Also how a client drops an objection.
+    pub fn approve(env: Env, id: u64) -> Result<(), Error> {
+        let job = load(&env, id)?;
+        job.client.require_auth();
+        expect(&job, &[Status::Funded, Status::Delivered, Status::Disputed])?;
+        pay_out(&env, id, job);
+        Ok(())
+    }
+
+    /// Silence is consent: after the review window anyone can trigger the payout.
+    pub fn release(env: Env, id: u64) -> Result<(), Error> {
+        let job = load(&env, id)?;
+        expect(&job, &[Status::Delivered])?;
+        if env.ledger().timestamp() < job.release_at {
+            return Err(Error::TooEarly);
+        }
+        pay_out(&env, id, job);
+        Ok(())
+    }
+
+    /// The client objects inside the review window; the money stays locked until the two sides or the arbiter settle it.
+    pub fn object(env: Env, id: u64) -> Result<(), Error> {
+        let mut job = load(&env, id)?;
+        job.client.require_auth();
+        expect(&job, &[Status::Delivered])?;
+        if env.ledger().timestamp() >= job.release_at {
+            return Err(Error::TooLate);
+        }
+        job.status = Status::Disputed;
+        save(&env, id, &job);
+        Ok(())
+    }
+
+    /// Everything goes back to the client: by the lead worker at any time, or by the client if nothing was delivered in time.
+    pub fn refund(env: Env, id: u64, by: Address) -> Result<(), Error> {
+        by.require_auth();
+        let mut job = load(&env, id)?;
+        expect(&job, &[Status::Funded, Status::Delivered, Status::Disputed])?;
+        if by == job.client {
+            expect(&job, &[Status::Funded])?;
+            if env.ledger().timestamp() <= job.deliver_by {
+                return Err(Error::TooEarly);
+            }
+        } else if by != lead(&job) {
+            return Err(Error::NotAParty);
+        }
+        job.status = Status::Refunded;
+        save(&env, id, &job);
+        token(&env).transfer(&env.current_contract_address(), &job.client, &job.total);
+        Ok(())
+    }
+
+    /// Disputed jobs only. `to_workers` is split between the payees in their agreed proportions; the rest returns to the client.
+    pub fn resolve(env: Env, id: u64, to_workers: i128) -> Result<(), Error> {
+        arbiter(&env).require_auth();
+        let mut job = load(&env, id)?;
+        expect(&job, &[Status::Disputed])?;
+        if to_workers < 0 || to_workers > job.total {
+            return Err(Error::BadTerms);
+        }
+        let mut given = 0;
+        for i in 0..job.shares.len() {
+            let mut s = job.shares.get_unchecked(i);
+            s.amount = s.amount * to_workers / job.total;
+            s.paid = s.amount == 0;
+            given += s.amount;
+            job.shares.set(i, s);
+        }
+        let back = job.total - given; // includes rounding dust
+        let client = job.client.clone();
+        if given == 0 {
+            job.status = Status::Refunded;
+            save(&env, id, &job);
+        } else {
+            pay_out(&env, id, job);
+        }
+        if back > 0 {
+            token(&env).transfer(&env.current_contract_address(), &client, &back);
+        }
+        Ok(())
+    }
+
+    /// Retry a share whose account could not receive it at release (for example, no USDC trustline yet).
+    pub fn claim(env: Env, id: u64, index: u32) -> Result<(), Error> {
+        let mut job = load(&env, id)?;
+        expect(&job, &[Status::Released])?;
+        let mut s = job.shares.get(index).ok_or(Error::NotFound)?;
+        if s.paid {
+            return Err(Error::AlreadyPaid);
+        }
+        s.paid = true;
+        job.shares.set(index, s.clone());
+        save(&env, id, &job);
+        token(&env).transfer(&env.current_contract_address(), &s.to, &s.amount);
+        Ok(())
+    }
+
+    pub fn get(env: Env, id: u64) -> Result<Job, Error> {
+        env.storage()
+            .persistent()
+            .get(&Key::Job(id))
+            .ok_or(Error::NotFound)
+    }
+}
+
+/// One payee who can't receive must not hold up everyone else: their share stays claimable.
+fn pay_out(env: &Env, id: u64, mut job: Job) {
+    job.status = Status::Released;
+    let token = token(env);
+    for i in 0..job.shares.len() {
+        let mut s = job.shares.get_unchecked(i);
+        if !s.paid {
+            s.paid = matches!(
+                token.try_transfer(&env.current_contract_address(), &s.to, &s.amount),
+                Ok(Ok(()))
+            );
+            job.shares.set(i, s);
+        }
+    }
+    save(env, id, &job);
+}
+
+fn load(env: &Env, id: u64) -> Result<Job, Error> {
+    env.storage()
+        .persistent()
+        .get(&Key::Job(id))
+        .ok_or(Error::NotFound)
+}
+
+fn save(env: &Env, id: u64, job: &Job) {
+    let store = env.storage().persistent();
+    store.set(&Key::Job(id), job);
+    let max = env.storage().max_ttl();
+    store.extend_ttl(&Key::Job(id), max, max);
+    env.storage().instance().extend_ttl(max, max);
+    Changed {
+        id,
+        status: job.status,
+    }
+    .publish(env);
+}
+
+fn expect(job: &Job, any: &[Status]) -> Result<(), Error> {
+    if any.contains(&job.status) {
+        Ok(())
+    } else {
+        Err(Error::WrongStatus)
+    }
+}
+
+fn lead(job: &Job) -> Address {
+    job.shares.get_unchecked(0).to
+}
+
+fn token(env: &Env) -> TokenClient<'_> {
+    TokenClient::new(
+        env,
+        &env.storage()
+            .instance()
+            .get::<_, Address>(&Key::Token)
+            .unwrap(),
+    )
+}
+
+fn arbiter(env: &Env) -> Address {
+    env.storage().instance().get(&Key::Arbiter).unwrap()
+}
+
+#[cfg(test)]
+mod test;
