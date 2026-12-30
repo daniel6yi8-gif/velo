@@ -1,14 +1,15 @@
 import type { contract as Contract } from '@stellar/stellar-sdk';
 
-export const JOBS_CONTRACT = process.env.NEXT_PUBLIC_JOBS_CONTRACT || 'CAX6TZLCWP4MGTJSF6M6EJ2PCYAZIPPDZ4UN4S5WHZ5UU4TGET3BALZN';
+export const JOBS_CONTRACT = process.env.NEXT_PUBLIC_JOBS_CONTRACT || 'CDQFRQXXTJBL7LD3Y7X5N6JUIN5JSW5HRDK5OFDHYVHVRZN5ZYUBQ5EO';
 const RPC = 'https://soroban-testnet.stellar.org';
 const PASSPHRASE = 'Test SDF Network ; September 2015'; // the prototype is testnet-only on purpose
 
 export const STATUS = ['funded', 'delivered', 'disputed', 'released', 'refunded'] as const;
-export type Job = { client: string; shares: { to: string; amount: bigint; paid: boolean }[]; total: bigint; terms: Uint8Array; deliver_by: bigint; review_secs: bigint; release_at: bigint; status: number };
+export type Job = { client: string; shares: { to: string; amount: bigint; due: bigint; paid: boolean; returns: boolean }[]; total: bigint; back: bigint; back_paid: boolean; terms: Uint8Array; deliver_secs: bigint; deliver_by: bigint; review_secs: bigint; release_at: bigint; status: number };
 type Result<T> = { isErr(): boolean; unwrap(): T };
 type Tx<T> = Contract.AssembledTransaction<Result<T>>;
-type Jobs = Contract.Client & Record<'get' | 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'fund', (args: Record<string, unknown>) => Promise<Tx<unknown>>>;
+type Jobs = Contract.Client & Record<'get' | 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'fund', (args: Record<string, unknown>) => Promise<Tx<unknown>>>
+  & { find(args: Record<string, unknown>): Promise<{ result: bigint | undefined }> };
 
 const cache = new Map<string, Promise<Jobs>>();
 function jobs(address?: string): Promise<Jobs> {
@@ -50,14 +51,30 @@ export async function getJob(id: string): Promise<Job | null> {
   return r.isErr() ? null : (r.unwrap() as Job);
 }
 
-export async function act<T = void>(address: string, method: 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'fund', args: Record<string, unknown>): Promise<T> {
-  let tx: Tx<unknown>;
-  try { tx = await (await jobs(address))[method](args); }
+/** Seconds since 1970 by Stellar's clock, which is what the contract obeys. The visitor's own clock may be wrong. */
+export async function ledgerTime(): Promise<number> {
+  const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"getLatestLedger"}' });
+  const t = Number((await r.json()).result?.closeTime);
+  if (!t) throw new Error('no ledger time');
+  return t;
+}
+
+/** The job this client already locked for these terms, so a retry finds it instead of paying again. */
+export async function findJob(client: string, terms: Uint8Array): Promise<bigint | undefined> {
+  try { return (await (await jobs()).find({ client, terms })).result; }
+  catch { throw new Declined('Can’t reach Stellar right now. Nothing happened; try again.'); }
+}
+
+export async function act<T = void>(address: string, method: 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'fund', args: Record<string, unknown>): Promise<T> {
+  const job = await jobs(address).catch(() => { throw new Declined('Can’t reach Stellar right now. Nothing happened; try again.'); });
+  let tx: Tx<unknown>, refused: boolean;
+  // Reading `result` throws when the token itself refuses (no balance, no trustline), so it belongs in here.
+  try { tx = await job[method](args); refused = tx.result.isErr(); }
   catch { throw new Declined(method === 'fund' ? 'This payment can’t go through. Check that this account holds enough of Velo’s test USDC and is on Test Net.' : 'Stellar refused that step. The job may have just changed; try again.'); }
-  if (tx.result.isErr()) throw new Declined('That isn’t possible right now. The job may have just changed.');
+  if (refused) throw new Declined('That isn’t possible right now. The job may have just changed.');
   try { return (await tx.signAndSend()).result.unwrap() as T; }
   catch (e) {
     if (e instanceof Declined) throw e;
-    throw new Error('We couldn’t confirm the result. Check your wallet’s history before you try again.');
+    throw new Error(method === 'fund' ? 'We couldn’t confirm the result. Press the button again in a minute: if the money is already locked, you’ll go straight to the job. You can’t be charged twice.' : 'We couldn’t confirm the result. Wait a minute and check this page before you try again.');
   }
 }

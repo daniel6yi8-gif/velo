@@ -8,6 +8,7 @@ use soroban_sdk::{
 
 const REVIEW: u64 = 5 * DAY;
 struct T<'a> {
+    offers: core::cell::Cell<u8>,
     env: Env,
     jobs: JobsClient<'a>,
     token: TokenClient<'a>,
@@ -35,6 +36,7 @@ fn setup<'a>() -> T<'a> {
     let sac = StellarAssetClient::new(&env, &asset);
     sac.mint(&client, &5000);
     T {
+        offers: Default::default(),
         token: TokenClient::new(&env, &asset),
         sac,
         env,
@@ -47,7 +49,8 @@ fn setup<'a>() -> T<'a> {
 }
 impl T<'_> {
     fn terms(&self) -> BytesN<32> {
-        BytesN::from_array(&self.env, &[7; 32])
+        self.offers.set(self.offers.get() + 1); // every offer is different
+        BytesN::from_array(&self.env, &[self.offers.get(); 32])
     }
     fn now(&self) -> u64 {
         self.env.ledger().timestamp()
@@ -61,7 +64,7 @@ impl T<'_> {
                 (self.sub.clone(), 500),
             ],
             &self.terms(),
-            &(self.now() + 10 * DAY),
+            &(10 * DAY),
             &REVIEW,
         )
     }
@@ -121,8 +124,6 @@ fn only_the_right_person_can_act() {
     assert!(c.try_approve(&id).is_err());
     auth(&stranger, "refund", (id, stranger.clone()).into_val(&t.env));
     assert_eq!(c.try_refund(&id, &stranger), Err(Ok(Error::NotAParty)));
-    auth(&t.sub, "refund", (id, t.sub.clone()).into_val(&t.env));
-    assert_eq!(c.try_refund(&id, &t.sub), Err(Ok(Error::NotAParty)));
     auth(&stranger, "refund", (id, t.lead.clone()).into_val(&t.env));
     assert!(c.try_refund(&id, &t.lead).is_err());
     auth(&t.lead, "deliver", (id,).into_val(&t.env));
@@ -181,6 +182,7 @@ fn the_two_sides_can_settle_a_dispute_themselves() {
     }
     t.jobs.approve(&a);
     t.jobs.refund(&b, &t.lead);
+    t.jobs.refund(&b, &t.sub);
     assert_eq!(t.money(), (3000, 1500, 500, 0));
 }
 
@@ -227,7 +229,7 @@ fn bad_terms_are_refused() {
             .err()
     };
     let ok = vec![e, (t.lead.clone(), 100i128)];
-    let soon = t.now() + DAY;
+    let soon = DAY;
     let bad = Some(Ok(Error::BadTerms));
     assert_eq!(try_fund(vec![e], soon, REVIEW), bad);
     assert_eq!(try_fund(vec![e, (t.lead.clone(), 0)], soon, REVIEW), bad);
@@ -251,11 +253,59 @@ fn bad_terms_are_refused() {
         try_fund(vec![e, (t.client.clone(), 100)], soon, REVIEW),
         bad
     );
-    assert_eq!(try_fund(ok.clone(), t.now(), REVIEW), bad);
+    assert_eq!(try_fund(ok.clone(), 0, REVIEW), bad);
     assert_eq!(try_fund(ok.clone(), u64::MAX, REVIEW), bad);
     assert_eq!(try_fund(ok.clone(), soon, 0), bad);
     assert_eq!(try_fund(ok, soon, u64::MAX), bad);
     assert!(try_fund(vec![e, (t.lead.clone(), 9999)], soon, REVIEW).is_some()); // more than the client has
     assert_eq!(t.money(), (5000, 0, 0, 0));
     assert_eq!(t.jobs.try_get(&1).err(), Some(Ok(Error::NotFound)));
+}
+
+#[test]
+fn the_lead_cannot_give_away_someone_elses_share() {
+    let t = setup();
+    let id = t.fund();
+    t.jobs.refund(&id, &t.sub); // agreed before delivery: must not count afterwards
+    t.jobs.deliver(&id);
+    t.jobs.refund(&id, &t.lead);
+    assert_eq!(t.money(), (3000, 0, 0, 2000));
+    t.wait(REVIEW);
+    t.jobs.refund(&id, &t.lead);
+    t.jobs.release(&id);
+    assert_eq!(t.money(), (3000, 1500, 500, 0));
+}
+
+#[test]
+fn a_client_who_cannot_receive_does_not_block_the_workers() {
+    let t = setup();
+    let id = t.fund();
+    t.jobs.deliver(&id);
+    t.jobs.object(&id);
+    t.sac.set_authorized(&t.client, &false);
+    t.jobs.resolve(&id, &1000);
+    assert_eq!(t.money(), (3000, 750, 250, 1000));
+    assert!(t.jobs.try_claim_back(&id).is_err());
+    t.sac.set_authorized(&t.client, &true);
+    t.jobs.claim_back(&id);
+    assert_eq!(t.jobs.try_claim_back(&id), Err(Ok(Error::AlreadyPaid)));
+    assert_eq!(t.money(), (4000, 750, 250, 0));
+}
+
+#[test]
+fn the_same_offer_is_never_funded_twice() {
+    let t = setup();
+    let (terms, pay) = (t.terms(), vec![&t.env, (t.lead.clone(), 100i128)]);
+    assert_eq!(t.jobs.find(&t.client, &terms), None);
+    let id = t.jobs.fund(&t.client, &pay, &terms, &DAY, &REVIEW);
+    assert_eq!(t.jobs.find(&t.client, &terms), Some(id));
+    assert_eq!(
+        t.jobs.try_fund(&t.client, &pay, &terms, &DAY, &REVIEW),
+        Err(Ok(Error::AlreadyFunded))
+    );
+    assert_eq!(t.jobs.find(&t.lead, &terms), None);
+    assert_eq!(t.money(), (4900, 0, 0, 100));
+    let job = t.jobs.get(&id);
+    assert_eq!(job.deliver_by, t.now() + DAY);
+    assert_eq!(t.jobs.try_claim_back(&id), Err(Ok(Error::WrongStatus)));
 }

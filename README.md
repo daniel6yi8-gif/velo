@@ -98,7 +98,7 @@ const event = VeloClient.webhooks.construct(rawBody, req.headers['x-velo-signatu
 A separate experiment, testnet only, at `/job/new`. A client locks the full price before work starts; after delivery, silence means everyone on the job is paid in one transaction. `contract/` holds the money (no admin, no upgrades), the offer travels in the link, and no Velo server is involved.
 
 - `scripts/jobs-testnet.sh` proves the contract live. `NEXT_PUBLIC_JOBS_CONTRACT` points the web app at another deployment.
-- Not audited. Known gaps: a dispute the arbiter never answers stays locked, nobody is notified, and someone has to press "Pay everyone now".
+- Not audited. Known gaps: a dispute the arbiter never answers stays locked, nobody is notified, someone has to press "Pay everyone now", and a subcontractor is only protected once the lead marks the job delivered (if the lead never does, the client can take everything back).
 
 ## Deliberately not built
 

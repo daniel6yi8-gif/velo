@@ -31,14 +31,15 @@ refused() { local code=$1 label=$2; shift 2; if call "$@" >/dev/null; then fail 
 bal() { curl -sf --retry 5 --retry-all-errors -m 15 "https://horizon-testnet.stellar.org/accounts/$(addr "$1")" | python3 -c "import sys,json;print(next((b['balance'] for b in json.load(sys.stdin)['balances'] if b.get('asset_issuer')=='$ISSUER'),'no trustline'))"; }
 show() { echo "  client $(bal velo-payer) | lead $(bal velo-merchant) | sub $(bal velo-treasury)"; }
 fund() { # subcontractor key
-  call velo-payer fund --client "$(addr velo-payer)" --terms "$(printf 'Logo design, 3 concepts' | shasum -a 256 | cut -d' ' -f1)" \
-    --payees "[[\"$(addr velo-merchant)\",\"15000000\"],[\"$(addr "$1")\",\"5000000\"]]" --deliver_by $(($(date +%s) + 86400)) --review_secs 60 | tr -d '"'
+  call velo-payer fund --client "$(addr velo-payer)" --terms "$(printf "Logo design $RANDOM$RANDOM $(date +%s)" | shasum -a 256 | cut -d' ' -f1)" \
+    --payees "[[\"$(addr velo-merchant)\",\"15000000\"],[\"$(addr "$1")\",\"5000000\"]]" --deliver_secs 86400 --review_secs 60 | tr -d '"'
 }
 
 echo "before";                                   show
 A=$(fund velo-treasury) || fail fund;            echo "ok   job $A: client locked 2.00 USDC"; show
 refused 3 "can't release before delivery" velo-payer release --id "$A"
 call velo-merchant deliver --id "$A" >/dev/null || fail deliver; echo "ok   lead delivered; 60s review clock running, client says nothing"
+call velo-merchant refund --id "$A" --by "$(addr velo-merchant)" >/dev/null || fail "lead consent"; echo "ok   lead alone tries to give the money back"
 refused 4 "can't release during the review window" velo-merchant release --id "$A"
 B=$(fund velo-notrust) || fail fund;             echo "ok   job $B: one payee has no USDC trustline"
 sleep 60

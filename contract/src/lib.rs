@@ -19,6 +19,7 @@ pub enum Error {
     TooLate = 5,
     NotAParty = 6,
     AlreadyPaid = 7,
+    AlreadyFunded = 8,
 }
 
 #[contracttype]
@@ -36,8 +37,13 @@ pub enum Status {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Share {
     pub to: Address,
+    /// What was agreed. Never changes.
     pub amount: i128,
+    /// What this payee actually gets; lower than `amount` only after a settled dispute or a refund.
+    pub due: i128,
     pub paid: bool,
+    /// This payee agrees to give the money back.
+    pub returns: bool,
 }
 
 #[contracttype]
@@ -49,10 +55,14 @@ pub struct Job {
     pub total: i128,
     /// sha256 of the off-chain description both sides saw.
     pub terms: BytesN<32>,
+    pub deliver_secs: u64,
     pub deliver_by: u64,
     pub review_secs: u64,
     /// When silence becomes consent. 0 until delivered.
     pub release_at: u64,
+    /// What goes back to the client, and whether their account could receive it.
+    pub back: i128,
+    pub back_paid: bool,
     pub status: Status,
 }
 
@@ -62,6 +72,7 @@ enum Key {
     Arbiter,
     Next,
     Job(u64),
+    Funded(Address, BytesN<32>),
 }
 
 #[contractevent]
@@ -86,21 +97,21 @@ impl Jobs {
         env.storage().instance().set(&Key::Arbiter, &arbiter);
     }
 
-    /// The client locks the whole price. Terms can never change afterwards.
+    /// The client locks the whole price. Terms can never change afterwards, and
+    /// one client can fund the same terms only once, so a retry after a lost connection never pays twice.
+    /// The delivery deadline counts from here.
     pub fn fund(
         env: Env,
         client: Address,
         payees: Vec<(Address, i128)>,
         terms: BytesN<32>,
-        deliver_by: u64,
+        deliver_secs: u64,
         review_secs: u64,
     ) -> Result<u64, Error> {
         client.require_auth();
-        let now = env.ledger().timestamp();
         if payees.is_empty()
             || payees.len() > MAX_SHARES
-            || deliver_by <= now
-            || deliver_by > now + 365 * DAY
+            || !(60..=365 * DAY).contains(&deliver_secs)
             || !(60..=30 * DAY).contains(&review_secs)
         {
             return Err(Error::BadTerms);
@@ -119,11 +130,17 @@ impl Jobs {
             shares.push_back(Share {
                 to,
                 amount,
+                due: amount,
                 paid: false,
+                returns: false,
             });
         }
         if total > MAX_TOTAL {
             return Err(Error::BadTerms);
+        }
+        let funded = Key::Funded(client.clone(), terms.clone());
+        if env.storage().persistent().has(&funded) {
+            return Err(Error::AlreadyFunded);
         }
         let id: u64 = env.storage().instance().get(&Key::Next).unwrap_or(1);
         env.storage().instance().set(&Key::Next, &(id + 1));
@@ -132,12 +149,16 @@ impl Jobs {
             shares,
             total,
             terms,
-            deliver_by,
+            deliver_secs,
+            deliver_by: env.ledger().timestamp() + deliver_secs,
             review_secs,
             release_at: 0,
+            back: 0,
+            back_paid: false,
             status: Status::Funded,
         };
         save(&env, id, &job);
+        keep(&env, &funded, &id);
         token(&env).transfer(&client, env.current_contract_address(), &total);
         Ok(id)
     }
@@ -150,6 +171,11 @@ impl Jobs {
         let now = env.ledger().timestamp();
         if now > job.deliver_by {
             return Err(Error::TooLate);
+        }
+        for i in 0..job.shares.len() {
+            let mut s = job.shares.get_unchecked(i);
+            s.returns = false; // consent given before the work was handed over no longer counts
+            job.shares.set(i, s);
         }
         job.release_at = now + job.review_secs;
         job.status = Status::Delivered;
@@ -190,7 +216,8 @@ impl Jobs {
         Ok(())
     }
 
-    /// Everything goes back to the client: by the lead worker at any time, or by the client if nothing was delivered in time.
+    /// Everything goes back to the client: by the client if nothing was delivered in time, or once every
+    /// payee has agreed. No payee, not even the lead, can give up another payee's share.
     pub fn refund(env: Env, id: u64, by: Address) -> Result<(), Error> {
         by.require_auth();
         let mut job = load(&env, id)?;
@@ -200,42 +227,38 @@ impl Jobs {
             if env.ledger().timestamp() <= job.deliver_by {
                 return Err(Error::TooEarly);
             }
-        } else if by != lead(&job) {
-            return Err(Error::NotAParty);
+        } else {
+            let (mut party, mut all) = (false, true);
+            for i in 0..job.shares.len() {
+                let mut s = job.shares.get_unchecked(i);
+                if s.to == by {
+                    party = true;
+                    s.returns = true;
+                }
+                all &= s.returns;
+                job.shares.set(i, s);
+            }
+            if !party {
+                return Err(Error::NotAParty);
+            }
+            if !all {
+                save(&env, id, &job);
+                return Ok(());
+            }
         }
-        job.status = Status::Refunded;
-        save(&env, id, &job);
-        token(&env).transfer(&env.current_contract_address(), &job.client, &job.total);
+        settle(&env, id, job, 0);
         Ok(())
     }
 
     /// Disputed jobs only. `to_workers` is split between the payees in their agreed proportions; the rest returns to the client.
     pub fn resolve(env: Env, id: u64, to_workers: i128) -> Result<(), Error> {
         arbiter(&env).require_auth();
-        let mut job = load(&env, id)?;
+        let job = load(&env, id)?;
         expect(&job, &[Status::Disputed])?;
         if to_workers < 0 || to_workers > job.total {
             return Err(Error::BadTerms);
         }
-        let mut given = 0;
-        for i in 0..job.shares.len() {
-            let mut s = job.shares.get_unchecked(i);
-            s.amount = s.amount * to_workers / job.total;
-            s.paid = s.amount == 0;
-            given += s.amount;
-            job.shares.set(i, s);
-        }
-        let back = job.total - given; // includes rounding dust
-        let client = job.client.clone();
-        if given == 0 {
-            job.status = Status::Refunded;
-            save(&env, id, &job);
-        } else {
-            pay_out(&env, id, job);
-        }
-        if back > 0 {
-            token(&env).transfer(&env.current_contract_address(), &client, &back);
-        }
+        settle(&env, id, job, to_workers);
         Ok(())
     }
 
@@ -250,8 +273,26 @@ impl Jobs {
         s.paid = true;
         job.shares.set(index, s.clone());
         save(&env, id, &job);
-        token(&env).transfer(&env.current_contract_address(), &s.to, &s.amount);
+        token(&env).transfer(&env.current_contract_address(), &s.to, &s.due);
         Ok(())
+    }
+
+    /// The same retry for money owed back to the client.
+    pub fn claim_back(env: Env, id: u64) -> Result<(), Error> {
+        let mut job = load(&env, id)?;
+        expect(&job, &[Status::Released, Status::Refunded])?;
+        if job.back == 0 || job.back_paid {
+            return Err(Error::AlreadyPaid);
+        }
+        job.back_paid = true;
+        save(&env, id, &job);
+        token(&env).transfer(&env.current_contract_address(), &job.client, &job.back);
+        Ok(())
+    }
+
+    /// The job this client already funded with these terms, if any.
+    pub fn find(env: Env, client: Address, terms: BytesN<32>) -> Option<u64> {
+        env.storage().persistent().get(&Key::Funded(client, terms))
     }
 
     pub fn get(env: Env, id: u64) -> Result<Job, Error> {
@@ -262,21 +303,41 @@ impl Jobs {
     }
 }
 
-/// One payee who can't receive must not hold up everyone else: their share stays claimable.
-fn pay_out(env: &Env, id: u64, mut job: Job) {
-    job.status = Status::Released;
-    let token = token(env);
+/// Splits the money between the workers (in their agreed proportions) and the client, and closes the job.
+fn settle(env: &Env, id: u64, mut job: Job, to_workers: i128) {
+    let mut given = 0;
     for i in 0..job.shares.len() {
         let mut s = job.shares.get_unchecked(i);
-        if !s.paid {
-            s.paid = matches!(
-                token.try_transfer(&env.current_contract_address(), &s.to, &s.amount),
-                Ok(Ok(()))
-            );
-            job.shares.set(i, s);
-        }
+        s.due = s.amount * to_workers / job.total;
+        given += s.due;
+        job.shares.set(i, s);
+    }
+    job.back = job.total - given; // includes rounding dust
+    job.back_paid = job.back > 0 && send(env, &job.client, job.back);
+    if given == 0 {
+        job.status = Status::Refunded;
+        save(env, id, &job);
+    } else {
+        pay_out(env, id, job);
+    }
+}
+
+fn pay_out(env: &Env, id: u64, mut job: Job) {
+    job.status = Status::Released;
+    for i in 0..job.shares.len() {
+        let mut s = job.shares.get_unchecked(i);
+        s.paid = s.due == 0 || send(env, &s.to, s.due);
+        job.shares.set(i, s);
     }
     save(env, id, &job);
+}
+
+/// One account that can't receive must not hold up everyone else: what it is owed stays claimable.
+fn send(env: &Env, to: &Address, amount: i128) -> bool {
+    matches!(
+        token(env).try_transfer(&env.current_contract_address(), to, &amount),
+        Ok(Ok(()))
+    )
 }
 
 fn load(env: &Env, id: u64) -> Result<Job, Error> {
@@ -287,16 +348,21 @@ fn load(env: &Env, id: u64) -> Result<Job, Error> {
 }
 
 fn save(env: &Env, id: u64, job: &Job) {
-    let store = env.storage().persistent();
-    store.set(&Key::Job(id), job);
+    keep(env, &Key::Job(id), job);
     let max = env.storage().max_ttl();
-    store.extend_ttl(&Key::Job(id), max, max);
     env.storage().instance().extend_ttl(max, max);
     Changed {
         id,
         status: job.status,
     }
     .publish(env);
+}
+
+fn keep<V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(env: &Env, key: &Key, value: &V) {
+    let store = env.storage().persistent();
+    store.set(key, value);
+    let max = env.storage().max_ttl();
+    store.extend_ttl(key, max, max);
 }
 
 fn expect(job: &Job, any: &[Status]) -> Result<(), Error> {
