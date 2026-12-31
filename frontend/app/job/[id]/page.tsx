@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { errMsg, when } from '../../../lib/api';
 import { Copy } from '../../../lib/Copy';
 import { act, connect, fromHex, getJob, ledgerTime, STATUS, type Job } from '../../../lib/jobs';
+import { TestMoney } from '../../../lib/TestMoney';
 import { countdown, fmt } from '../../../lib/money';
 import { decode, fingerprint, matches, span, type Offer } from '../../../lib/offer';
 
@@ -83,6 +84,7 @@ export default function JobPage() {
         <div className="total"><dt>Total</dt><dd className="mono">{fmt(job.total)} USDC</dd></div>
       </dl>
       {(owed || owedBack) && <p className="notice">A waiting amount belongs to an account that can’t hold USDC yet. Once it adds USDC, press “Send waiting money”. Nobody else can take it.</p>}
+      {(owed || owedBack) && <TestMoney />}
 
       <div className="actions" style={{ marginTop: 24 }}>
         {!me && (['funded', 'delivered', 'disputed'].includes(s) || owed || owedBack) && <button className="primary" disabled={busy} onClick={async () => { setError(''); try { setMe(await connect()); } catch (e) { setError(errMsg(e)); } }}>Connect wallet to act</button>}

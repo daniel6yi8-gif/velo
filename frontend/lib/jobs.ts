@@ -1,6 +1,9 @@
 import type { contract as Contract } from '@stellar/stellar-sdk';
 
 export const JOBS_CONTRACT = process.env.NEXT_PUBLIC_JOBS_CONTRACT || 'CD7CUWXOBXHT7B4H5T3RR66J55XT46NPP4BELQOQ6U32YSJ7XDIJEBDR';
+/** Issues the test USDC that JOBS_CONTRACT holds, and keeps a standing offer to sell it for free test XLM (scripts/test-money.sh). */
+const TEST_USDC_ISSUER = 'GDMT7QRULFNJWQIQCRLWFBUV4VHJTQ44ST2SUKVWHESOUVZ6U2FN3OR7';
+const HORIZON = 'https://horizon-testnet.stellar.org';
 const RPC = 'https://soroban-testnet.stellar.org';
 const PASSPHRASE = 'Test SDF Network ; September 2015'; // the prototype is testnet-only on purpose
 
@@ -46,6 +49,35 @@ export async function connect(): Promise<string> {
   const net = await f.getNetworkDetails();
   if (net.networkPassphrase && net.networkPassphrase !== PASSPHRASE) throw new Declined('Your wallet is on another network. Open Freighter, switch to Test Net, then try again.');
   return address;
+}
+
+/** Gives a wallet test USDC with one signature: it buys from Velo's standing testnet offer. No server or secret is involved. */
+export async function getTestMoney(stroops: bigint): Promise<void> {
+  const me = await connect();
+  const [{ Asset, BASE_FEE, Horizon, NotFoundError, Operation, TransactionBuilder }, freighter] = await Promise.all([import('@stellar/stellar-sdk'), import('@stellar/freighter-api')]);
+  const horizon = new Horizon.Server(HORIZON);
+  const offline = () => new Declined('Can’t reach Stellar right now. Nothing happened; try again.');
+  let account;
+  try { account = await horizon.loadAccount(me); }
+  catch (e) {
+    if (!(e instanceof NotFoundError)) throw offline();
+    // A brand-new wallet: Stellar's own test faucet opens the account.
+    const r = await fetch(`https://friendbot.stellar.org/?addr=${me}`).catch(() => { throw offline(); });
+    if (!r.ok) throw new Declined('Stellar’s free test account service is busy. Try again in a minute.');
+    account = await horizon.loadAccount(me).catch(() => { throw offline(); });
+  }
+  const usdc = new Asset('USDC', TEST_USDC_ISSUER), units = (n: bigint) => `${n / 10_000_000n}.${(n % 10_000_000n).toString().padStart(7, '0')}`;
+  const tx = new TransactionBuilder(account, { fee: String(Number(BASE_FEE) * 100), networkPassphrase: PASSPHRASE })
+    .addOperation(Operation.changeTrust({ asset: usdc }))
+    .addOperation(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: units(stroops / 1000n + 1n), destination: me, destAsset: usdc, destAmount: units(stroops), path: [] }))
+    .setTimeout(180).build();
+  const s = await freighter.signTransaction(tx.toXDR(), { networkPassphrase: PASSPHRASE, address: me });
+  if (s.error || !s.signedTxXdr) throw new Declined('You didn’t sign, so nothing happened.');
+  try { await horizon.submitTransaction(TransactionBuilder.fromXDR(s.signedTxXdr, PASSPHRASE)); }
+  catch (e) {
+    if ((e as { response?: { status?: number } }).response?.status === 400) throw new Declined('Stellar refused this. Check that the wallet still has some test XLM, then try again.');
+    throw new Error('We couldn’t confirm the result. Check your wallet’s balance before you try again.');
+  }
 }
 
 /** Job ids are 32 bytes, written as 64 hex characters in links. */

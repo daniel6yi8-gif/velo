@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { errMsg } from '../../../lib/api';
 import { act, connect, Declined, findJob, toHex, warm } from '../../../lib/jobs';
 import { fmt, toStroops } from '../../../lib/money';
+import { TestMoney } from '../../../lib/TestMoney';
 import { decode, fingerprint, span, total, type Offer } from '../../../lib/offer';
 
 export default function OfferPage() {
@@ -44,6 +45,7 @@ export default function OfferPage() {
       </ul>
       <button className="primary full" disabled={busy} onClick={() => lock(offer)}>{busy ? 'Continue in Freighter…' : `Lock ${fmt(total(offer))} USDC`}</button>
       {error && <p className="error" role="alert">{error}</p>}
+      <TestMoney need={total(offer)} />
       <p className="muted center">Testnet prototype. Use test USDC only.</p>
     </>
   );
