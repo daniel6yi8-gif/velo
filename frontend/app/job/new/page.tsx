@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { errMsg } from '../../../lib/api';
 import { Copy } from '../../../lib/Copy';
@@ -29,7 +30,7 @@ export default function NewJob() {
   return (
     <>
       <h1>Don’t start until it’s funded</h1>
-      <p>Send your client a link. They lock the full price before you begin. After you deliver, you’re paid unless they object.</p>
+      <p>Send your client a link. They lock the full price before you begin. After you deliver, you’re paid unless they object. <Link href="/job/demo">Watch it happen live</Link></p>
       <form onSubmit={submit} onInput={() => setLink('')}>
         <label htmlFor="title">Job</label><input id="title" name="title" required maxLength={120} placeholder="Logo design" />
         <label htmlFor="details">What the client gets</label><textarea id="details" name="details" maxLength={2000} rows={3} placeholder="3 concepts, 2 rounds of changes, final files" />
@@ -52,7 +53,7 @@ export default function NewJob() {
         <h2>Timing</h2>
         <div className="two">
           <div><label htmlFor="days">Deliver within (once funded)</label><select id="days" name="days" defaultValue="14"><option value="3">3 days</option><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option><option value="90">90 days</option></select></div>
-          <div><label htmlFor="review">Client can object for</label><select id="review" name="review" defaultValue="432000"><option value="60">1 minute (for testing)</option><option value="259200">3 days</option><option value="432000">5 days</option><option value="604800">7 days</option></select></div>
+          <div><label htmlFor="review">Client can object for</label><select id="review" name="review" defaultValue="432000"><option value="60">1 minute (for testing)</option><option value="259200">3 days</option><option value="432000">5 days</option></select></div>
         </div>
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary full">{sum ? `Create link for ${fmt(sum)} USDC` : 'Create link'}</button>

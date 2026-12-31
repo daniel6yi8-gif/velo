@@ -3,7 +3,7 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { errMsg, when } from '../../../lib/api';
 import { Copy } from '../../../lib/Copy';
-import { act, connect, fromHex, getJob, ledgerTime, STATUS, type Job } from '../../../lib/jobs';
+import { act, connect, fromHex, getJob, ledgerTime, overdue as closable, settleOverdue, STATUS, type Job } from '../../../lib/jobs';
 import { TestMoney } from '../../../lib/TestMoney';
 import { countdown, fmt } from '../../../lib/money';
 import { decode, fingerprint, matches, span, type Offer } from '../../../lib/offer';
@@ -40,6 +40,15 @@ export default function JobPage() {
     return () => { clearInterval(poll); clearInterval(clock); };
   }, [load]);
 
+  // Silence pays without anyone pressing a button: an open page closes an overdue job by itself.
+  const can = job && skew !== null ? closable(job, Math.floor((tick + skew) / 1000)) : null;
+  const [auto, setAuto] = useState(0); // attempts; after three, people get a button
+  useEffect(() => {
+    if (!can || auto >= 3) return;
+    const t = setTimeout(() => { settleOverdue(id).then(load, () => undefined).finally(() => setAuto((n) => n + 1)); }, auto ? 6000 : Math.random() * 2500);
+    return () => clearTimeout(t);
+  }, [can, auto, id, load]);
+
   if (job === undefined) return <p className={error ? 'error' : 'muted'}>{error || 'Reading the job from Stellar…'}</p>;
   if (job === null) return <><h1>Job not found</h1><p>Check the link, or ask whoever sent it.</p></>;
 
@@ -48,7 +57,7 @@ export default function JobPage() {
   const lead = job.shares[0].to;
   const left = Number(job.release_at) * 1000 - now;
   const overdue = s === 'funded' && now > Number(job.deliver_by) * 1000;
-  const due = s === 'delivered' && left <= 0;
+  const due = s === 'delivered' && left <= 0, stale = s === 'disputed' && now >= Number(job.split_at) * 1000;
   const name = (i: number) => (offer?.payees[i]?.address === job.shares[i].to && offer.payees[i].name) || `${job.shares[i].to.slice(0, 5)}…${job.shares[i].to.slice(-5)}`;
   const leadName = (offer?.payees[0].address === lead && offer.payees[0].name) || 'The worker';
   const role = me === job.client ? 'client' : me === lead ? 'lead' : '';
@@ -65,9 +74,9 @@ export default function JobPage() {
   const HEAD = { funded: wrong ? 'Don’t start.' : 'Funded.', delivered: due ? 'Time’s up.' : 'Delivered.', disputed: 'On hold.', released: split ? 'Split.' : 'Paid.', refunded: 'Returned.' }[s];
   const SUB = {
     funded: wrong ? 'What the client locked doesn’t match this link. The amounts below are what is really locked. Sort it out with them first.' : !offer ? 'Money is locked. Check the terms with the full link before you start.' : overdue ? 'The delivery date has passed. The client can take the money back.' : 'The money is locked. Start work.',
-    delivered: due ? 'The client didn’t object. Everyone can be paid now.' : 'Silence pays. Unless the client objects before this reaches zero, anyone on the job can release the money to everyone.',
-    disputed: 'The client objected. The money stays locked until the client drops the objection, everyone being paid agrees to return it, or Velo’s arbiter decides.',
-    released: split ? 'The arbiter divided the money between the workers and the client.' : 'Everyone was paid in the same transaction.', refunded: owedBack ? 'The full amount belongs to the client again.' : 'The full amount went back to the client.',
+    delivered: due ? (auto < 3 ? 'The client didn’t object. Paying everyone…' : 'The client didn’t object. Everyone can be paid now.') : 'Silence pays. Unless the client objects before this reaches zero, everyone is paid.',
+    disputed: 'The client objected. The money stays locked until the client drops the objection, everyone being paid agrees to return it, or Velo’s arbiter decides. If nobody settles it by ' + when(new Date(Number(job.split_at) * 1000).toISOString()) + ', it is split evenly.',
+    released: split ? 'The money was divided between the workers and the client.' : 'Everyone was paid in the same transaction.', refunded: owedBack ? 'The full amount belongs to the client again.' : 'The full amount went back to the client.',
   }[s];
   return (
     <>
@@ -89,9 +98,10 @@ export default function JobPage() {
       <div className="actions" style={{ marginTop: 24 }}>
         {!me && (['funded', 'delivered', 'disputed'].includes(s) || owed || owedBack) && <button className="primary" disabled={busy} onClick={async () => { setError(''); try { setMe(await connect()); } catch (e) { setError(errMsg(e)); } }}>Connect wallet to act</button>}
         {role === 'lead' && s === 'funded' && !overdue && <button className="primary" disabled={busy} onClick={run('deliver', {}, `Mark this as delivered? The client then has ${span(Number(job.review_secs))} to object.`)}>I’ve delivered</button>}
-        {me && due && <button className="primary" disabled={busy} onClick={run('release')}>Pay everyone now</button>}
+        {me && due && auto >= 3 && <button className="primary" disabled={busy} onClick={run('release')}>Pay everyone now</button>}
+        {me && stale && auto >= 3 && <button className="primary" disabled={busy} onClick={run('split')}>Split it evenly now</button>}
         {role === 'client' && ['funded', 'delivered', 'disputed'].includes(s) && !due && <button className="primary" disabled={busy} onClick={run('approve', {}, `Pay ${fmt(job.total)} USDC now? This can’t be undone.`)}>{s === 'disputed' ? 'Drop objection and pay' : 'Approve and pay now'}</button>}
-        {role === 'client' && s === 'delivered' && !due && <button disabled={busy} onClick={run('object', {}, 'Object to this delivery? The money stays locked until you drop the objection, everyone being paid agrees to return it, or the arbiter decides.')}>Object</button>}
+        {role === 'client' && s === 'delivered' && !due && <button disabled={busy} onClick={run('object', {}, 'Object to this delivery? The money stays locked until you drop the objection, everyone being paid agrees to return it, the arbiter decides, or 5 days pass, when it is split evenly.')}>Object</button>}
         {role === 'client' && overdue && <button disabled={busy} onClick={run('refund', { by: me })}>Take the money back</button>}
         {mine && ['funded', 'delivered', 'disputed'].includes(s) && !due && !job.shares.every((x) => x.to !== me || x.returns) && <button className="link" disabled={busy} onClick={run('refund', { by: me }, 'Agree to return the full amount to the client? Once everyone being paid agrees, nobody on this job gets paid. You can change your mind until then.')}>Agree to return the money</button>}
         {mine && ['funded', 'delivered', 'disputed'].includes(s) && job.shares.some((x) => x.to === me && x.returns) && <button className="link" disabled={busy} onClick={run('keep_share', { by: me })}>Keep my share after all</button>}

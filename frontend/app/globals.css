@@ -140,3 +140,7 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--field); bord
 .job .clip { max-height: 4.8em; overflow: auto; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 .person { border: 1px solid var(--line); border-radius: 6px; padding: 0 16px 12px; margin: 16px 0; min-width: 0; } .person legend { font-weight: 600; padding: 0 6px; margin-left: -6px; }
+.steps.live { margin: 24px 0; } .steps.live li { padding-bottom: 14px; } .steps.live p { color: var(--ink); }
+.steps.live .wait p { color: var(--muted); } .steps.live .wait::before { animation: beat 1.2s ease-in-out infinite; }
+@keyframes beat { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .steps.live .wait::before { animation: none; } }

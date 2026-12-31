@@ -1,0 +1,56 @@
+import { act, Declined, fromHex, openAccount, TEST_USDC_ISSUER, toHex, useKey } from './jobs';
+import { toStroops } from './money';
+import { encode, fingerprint, type Offer } from './offer';
+
+const HORIZON = 'https://horizon-testnet.stellar.org';
+const PASSPHRASE = 'Test SDF Network ; September 2015';
+export type Cast = { client: string; ada: string; sam: string };
+
+/** Three brand-new testnet accounts, set up in one transaction. Their keys exist only in this tab. */
+export async function hire(onSent: (hash: string) => void): Promise<Cast> {
+  const { Asset, Horizon, Keypair, Operation, TransactionBuilder } = await import('@stellar/stellar-sdk');
+  const [client, ada, sam] = [Keypair.random(), Keypair.random(), Keypair.random()];
+  const horizon = new Horizon.Server(HORIZON), usdc = new Asset('USDC', TEST_USDC_ISSUER);
+  await openAccount(client.publicKey());
+  try {
+    const tx = new TransactionBuilder(await horizon.loadAccount(client.publicKey()), { fee: '10000', networkPassphrase: PASSPHRASE })
+      .addOperation(Operation.createAccount({ destination: ada.publicKey(), startingBalance: '20' }))
+      .addOperation(Operation.createAccount({ destination: sam.publicKey(), startingBalance: '20' }))
+      .addOperation(Operation.changeTrust({ asset: usdc }))
+      .addOperation(Operation.changeTrust({ asset: usdc, source: ada.publicKey() }))
+      .addOperation(Operation.changeTrust({ asset: usdc, source: sam.publicKey() }))
+      .addOperation(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '2', destination: client.publicKey(), destAsset: usdc, destAmount: '1000', path: [] }))
+      .setTimeout(120).build();
+    tx.sign(client, ada, sam);
+    onSent((await horizon.submitTransaction(tx)).hash);
+  } catch { throw new Declined('The test accounts couldn’t be set up. Stellar’s testnet may be busy; try again.'); }
+  return { client: useKey(client), ada: useKey(ada), sam: useKey(sam) };
+}
+
+/** The same offer a real freelancer would send, locked through the same contract. */
+export async function lockDemo(cast: Cast, onSent: (hash: string) => void): Promise<{ id: string; fragment: string }> {
+  const offer: Offer = {
+    v: 3, id: cast.client.slice(-12), expires: Math.floor(Date.now() / 1000) + 86400, title: 'Website and logo', details: 'Ada builds the site. Sam draws the logo.',
+    payees: [{ name: 'Ada', address: cast.ada, amount: '200' }, { name: 'Sam', address: cast.sam, amount: '50' }], deliverSecs: 86400, reviewSecs: 60,
+  };
+  const fragment = encode(offer);
+  const id = await act<Uint8Array>(cast.client, 'fund', {
+    client: cast.client, payees: offer.payees.map((p) => [p.address, toStroops(p.amount)]), terms: await fingerprint(fragment), deliver_secs: BigInt(offer.deliverSecs), review_secs: BigInt(offer.reviewSecs),
+  }, onSent);
+  return { id: toHex(id), fragment };
+}
+
+export const step = (who: string, what: 'deliver' | 'object' | 'approve' | 'release', id: string, onSent: (hash: string) => void) => act(who, what, { id: fromHex(id) }, onSent);
+export const giveBack = (who: string, id: string, onSent: (hash: string) => void) => act(who, 'refund', { id: fromHex(id), by: who }, onSent);
+
+/** Real balances, read from the network. */
+export async function balances(cast: Cast): Promise<Record<keyof Cast, string> | null> {
+  try {
+    const read = async (a: string) => {
+      const r = await fetch(`${HORIZON}/accounts/${a}`, { cache: 'no-store' });
+      return ((await r.json()).balances as { asset_code?: string; balance: string }[]).find((b) => b.asset_code === 'USDC')!.balance;
+    };
+    const [client, ada, sam] = await Promise.all([read(cast.client), read(cast.ada), read(cast.sam)]);
+    return { client, ada, sam };
+  } catch { return null; }
+}

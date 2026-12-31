@@ -45,7 +45,7 @@ export default function OfferPage() {
         <li>It’s locked in a contract on Stellar. {lead} can’t take it, and neither can Velo.</li>
         <li>If nothing is delivered within <strong>{span(offer.deliverSecs)}</strong> of locking it, you can take it all back.</li>
         <li>After delivery you have <strong>{span(offer.reviewSecs)}</strong> to object. <strong>If you say nothing, everyone is paid.</strong></li>
-        <li>If you object, the money stays locked until you drop the objection, everyone being paid agrees to return it, or Velo’s arbiter decides how to split it.</li>
+        <li>If you object, the money stays locked until you drop the objection, everyone being paid agrees to return it, or Velo’s arbiter decides how to split it. After 5 days without a decision, it’s split evenly.</li>
       </ul>
       {now >= offer.expires ? <p className="notice">This offer expired on {when(new Date(offer.expires * 1000).toISOString())}. Ask {lead} for a new link. If you already locked the money, the button still opens your job.</p> : <p className="muted">Offer valid until {when(new Date(offer.expires * 1000).toISOString())}.</p>}
       <button className="primary full" disabled={busy} onClick={() => lock(offer)}>{busy ? 'Continue in Freighter…' : now >= offer.expires ? 'Open my job' : `Lock ${fmt(total(offer))} USDC`}</button>
