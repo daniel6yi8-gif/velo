@@ -1,4 +1,73 @@
-# Velo
+# Velo: silence pays
+
+**Freelancers get paid even when the client goes quiet.** The client locks the full price in a Stellar contract before work starts. After delivery a review clock runs. If the client doesn't object, the freelancer *and their subcontractors* are all paid in one transaction.
+
+**[Watch it happen live](https://velo-prototype-xi.vercel.app)**: about 90 seconds on testnet, no wallet needed, every step links to its transaction.
+
+> **Testnet only, and not audited.** Don't put real money in it. See [What isn't solved](#what-isnt-solved).
+
+## Why
+
+Normal invoicing makes the freelancer chase and lets the client win by doing nothing. Velo reverses the default: doing nothing pays. Subcontractors, who usually wait until the lead is paid, get their share in the same transaction and can see it locked before they start.
+
+<p><img src="docs/demo-start.png" width="240" alt="Demo start: Silence pays"> <img src="docs/demo-clock.png" width="240" alt="Money locked, work delivered, one-minute clock running"> <img src="docs/demo-paid.png" width="240" alt="Paid: Ada and Sam received their shares in one transaction"></p>
+
+## How it works
+
+```
+ freelancer            client                 Jobs contract (Soroban)            Ada + Sam
+     │── offer link ─────▶│                             │                             │
+     │                    │── fund: full price ────────▶│ locked                      │
+     │── deliver ─────────────────────────────────────▶│ review clock starts         │
+     │                    │   (says nothing)            │                             │
+     │                    │              anyone ─ release ─▶ every share, one tx ─────▶│
+```
+
+| If… | then |
+|---|---|
+| nothing is delivered by the deadline | the client takes everything back |
+| the client objects in time | the money is on hold: the client drops the objection, **every** payee agrees to return it, or the arbiter divides it |
+| the arbiter doesn't answer for 5 days | anyone can close the dispute with an even split, so nobody can freeze the money for good |
+| one payee's account can't receive USDC | everyone else is paid, and that share waits for them |
+
+**What makes it hold up**
+
+- **No admin and no upgrades.** The arbiter can only touch a job the client objected to, and can only divide it between that job's own people.
+- **Payouts need no operator.** `release` is open to anyone. An open job page calls it from a throwaway account when the clock hits zero, and a daily job (`/keeper`) catches pages nobody has open. Neither has a key that can move money.
+- **The offer lives in the link.** It sits after the `#`, which browsers never send to a server. The contract stores its SHA-256, and the job page compares amounts, payees and deadlines with what was really locked. If they differ it says "Don't start."
+- **No shared counter.** Job ids come from the client and the offer, so clients can lock at the same moment, and funding one offer twice is impossible.
+
+| | |
+|---|---|
+| Contract source | [`contract/src/lib.rs`](contract/src/lib.rs), tests in [`contract/src/test.rs`](contract/src/test.rs) |
+| Contract on testnet | [`CDWETPQSEBMZWBBFWDAIZHIWPAZHE7JP3WYNTRM6CLWN2SUGCTLEOGWL`](https://stellar.expert/explorer/testnet/contract/CDWETPQSEBMZWBBFWDAIZHIWPAZHE7JP3WYNTRM6CLWN2SUGCTLEOGWL) |
+| Web app | [`frontend/app/job`](frontend/app/job), chain code in [`frontend/lib/jobs.ts`](frontend/lib/jobs.ts) |
+| Built with | Soroban (Rust), USDC as a Stellar asset contract, Next.js, Freighter |
+
+## Run it
+
+```bash
+cd frontend && npm ci && npm run build && PROTOTYPE_ONLY=1 npm start   # http://localhost:3000, uses the testnet contract
+cd contract && cargo test                                               # contract tests
+scripts/jobs-testnet.sh                                                 # deploys a fresh contract and proves the flow live
+```
+
+`scripts/jobs-testnet.sh` needs the `stellar` CLI and funded test keys, listed at the top of the file, and a `stellar contract build` first. `scripts/test-money.sh` keeps "Get test USDC" stocked. `NEXT_PUBLIC_JOBS_CONTRACT` points the app at your own contract.
+
+## What isn't solved
+
+- The contract hasn't been audited, and holding client money needs legal advice in each market.
+- Nobody is notified yet when a job changes; people keep the job page open or come back to it.
+- If nobody has the page open, payout can take up to a day.
+- Subcontractors are protected only once the lead marks the job delivered. If the lead never does, the client can take everything back.
+- An even split after a silent arbiter is a blunt rule: a client can object to good work and get half back if the arbiter never acts.
+- Clients need a Stellar wallet. The app buys test USDC for them on testnet; real money needs a card or bank on-ramp.
+
+---
+
+# Also in this repo: Velo invoicing
+
+The project started here on 4 December 2026, before "silence pays". It is a separate flow with its own backend.
 
 Accept USDC on Stellar. A merchant creates an invoice, the payer scans a QR code (or uses Freighter), and the invoice flips to **Paid** a few seconds later. Velo then pays the merchant's net balance out daily.
 
@@ -92,13 +161,6 @@ const event = VeloClient.webhooks.construct(rawBody, req.headers['x-velo-signatu
 - **Settlement can't double-pay.** Ledger rows are attached to the settlement *before* submitting. A definite Horizon rejection releases them for the next run (verified live with `op_no_trust`). An ambiguous failure (timeout, 5xx or crash) stays `submitting` and is never resubmitted; every 5 minutes it is checked against the chain and either completed, or released once it is an hour past its time bound on the network's own clock and still not there.
 - **Webhooks use an outbox.** Delivery rows are written in the same transaction as the payment, leased with `FOR UPDATE SKIP LOCKED`, and sent only to the public IP that was checked. Redirects are not followed.
 - **A leaked API key can't redirect payouts.** Payout address, API keys and passwords need a dashboard session.
-
-## Prototype: paid by default
-
-A separate experiment, testnet only, at `/job/new`. A client locks the full price before work starts; after delivery, silence means everyone on the job is paid in one transaction. `contract/` holds the money (no admin, no upgrades), the offer travels in the link, and no Velo server is involved.
-
-- `scripts/jobs-testnet.sh` proves the contract live. `scripts/test-money.sh` keeps the "Get test USDC" button stocked; its header lists the steps after a testnet reset. `NEXT_PUBLIC_JOBS_CONTRACT` points the web app at another deployment.
-- Not audited. Known gaps: a dispute the arbiter never answers stays locked, nobody is notified, someone has to press "Pay everyone now", and a subcontractor is only protected once the lead marks the job delivered (if the lead never does, the client can take everything back).
 
 ## Deliberately not built
 
