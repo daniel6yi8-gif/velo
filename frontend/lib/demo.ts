@@ -20,7 +20,7 @@ export async function hire(onSent: (hash: string) => void): Promise<Cast> {
       .addOperation(Operation.changeTrust({ asset: usdc, source: ada.publicKey() }))
       .addOperation(Operation.changeTrust({ asset: usdc, source: sam.publicKey() }))
       .addOperation(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '2', destination: client.publicKey(), destAsset: usdc, destAmount: '1000', path: [] }))
-      .setTimeout(120).build();
+      .setTimeout(300).build();
     tx.sign(client, ada, sam);
     onSent((await horizon.submitTransaction(tx)).hash);
     await seen(sam.publicKey());

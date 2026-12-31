@@ -12,7 +12,7 @@ export const STATUS = ['funded', 'delivered', 'disputed', 'released', 'refunded'
 export type Job = { client: string; shares: { to: string; amount: bigint; due: bigint; paid: boolean; returns: boolean }[]; total: bigint; back: bigint; back_paid: boolean; terms: Uint8Array; deliver_secs: bigint; deliver_by: bigint; review_secs: bigint; release_at: bigint; split_at: bigint; status: number };
 type Result<T> = { isErr(): boolean; unwrap(): T };
 type Tx<T> = Contract.AssembledTransaction<Result<T>>;
-type Jobs = Contract.Client & Record<'get' | 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'keep_share' | 'split' | 'fund', (args: Record<string, unknown>, options?: { timeoutInSeconds: number }) => Promise<Tx<unknown>>>
+type Jobs = Contract.Client & Record<'get' | 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'keep_share' | 'split' | 'fund', (args: Record<string, unknown>) => Promise<Tx<unknown>>>
   & { find(args: Record<string, unknown>): Promise<{ result: Uint8Array | undefined }> };
 
 /** Throwaway testnet keys made by this page or process. They live in memory only and never hold anyone's money. */
@@ -136,7 +136,7 @@ export async function act<T = void>(address: string, method: 'deliver' | 'approv
   const job = await jobs(address).catch(() => { throw new Declined('Can’t reach Stellar right now. Nothing happened; try again.'); });
   let tx: Tx<unknown>, refused: boolean;
   // Reading `result` throws when the token itself refuses (no balance, no trustline), so it belongs in here.
-  try { tx = await job[method](args, throwaway.has(address) ? { timeoutInSeconds: 30 } : undefined); refused = tx.result.isErr(); }
+  try { tx = await job[method](args); refused = tx.result.isErr(); }
   catch { throw new Declined(method === 'fund' ? 'This payment can’t go through. Check that this account holds enough of Velo’s test USDC and is on Test Net.' : 'Stellar refused that step. The job may have just changed; try again.'); }
   if (refused) throw new Declined('That isn’t possible right now. The job may have just changed.');
   let sent: Awaited<ReturnType<typeof tx.signAndSend>> | undefined;
@@ -184,22 +184,37 @@ export async function settleOverdue(id: string, helper?: string): Promise<void> 
 
 /** Ids of jobs whose latest event left them delivered or disputed. The network keeps seven days of events. */
 export async function openJobs(): Promise<string[]> {
+  // One stalled reply must not use up the whole payout run, so each request is short and repeated.
   const rpc = async (method: string, params?: object) => {
-    const r = await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json();
-    if (r.error) throw new Error(`${method}: ${r.error.message}`);
-    return r.result;
+    for (let i = 1; ; i++) {
+      try {
+        const res = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(5000) });
+        const r = await res.json();
+        if (r.error) throw new Error(`${method}: ${r.error.message}`);
+        return r.result;
+      } catch (e) { if (i >= 4) throw e; }
+    }
   };
   const { oldestLedger, latestLedger } = await rpc('getHealth');
-  const last = new Map<string, number>();
-  let cursor: string | undefined;
-  for (;;) {
-    const r = await rpc('getEvents', { ...(cursor ? {} : { startLedger: oldestLedger + 100 }), filters: [{ type: 'contract', contractIds: [JOBS_CONTRACT] }], pagination: { limit: 1000, ...(cursor ? { cursor } : {}) }, xdrFormat: 'json' });
-    for (const e of r.events) {
-      const id = e.topicJson?.[1]?.bytes, status = e.valueJson?.map?.[0]?.val?.u32;
-      if (typeof id === 'string' && typeof status === 'number') last.set(id, status);
+  type Event = { topicJson?: { bytes?: string }[]; valueJson?: { map?: { val?: { u32?: number } }[] } };
+  // One request searches about 10,000 ledgers, so the week is read in parallel pieces.
+  const read = async (from: number) => {
+    const found: Event[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const r = await rpc('getEvents', { ...(cursor ? {} : { startLedger: from }), filters: [{ type: 'contract', contractIds: [JOBS_CONTRACT] }], pagination: { limit: 1000, ...(cursor ? { cursor } : {}) }, xdrFormat: 'json' });
+      found.push(...r.events);
+      if (!r.cursor || r.cursor === cursor || Number(BigInt(r.cursor.split('-')[0]) >> 32n) >= Math.min(from + PIECE - 1, latestLedger)) return found;
+      cursor = r.cursor;
     }
-    if (!r.cursor || r.cursor === cursor || (!r.events.length && Number(BigInt(r.cursor.split('-')[0]) >> 32n) >= latestLedger)) break;
-    cursor = r.cursor;
+  };
+  const PIECE = 10_000, starts: number[] = [];
+  for (let from = oldestLedger + 100; from <= latestLedger; from += PIECE) starts.push(from);
+  const last = new Map<string, number>();
+  // Oldest piece first. A piece may read past its end, but the next one then repeats those events in order.
+  for (const e of (await Promise.all(starts.map(read))).flat()) {
+    const id = e.topicJson?.[1]?.bytes, status = e.valueJson?.map?.[0]?.val?.u32;
+    if (typeof id === 'string' && typeof status === 'number') last.set(id, status);
   }
   return [...last].filter(([, s]) => STATUS[s] === 'delivered' || STATUS[s] === 'disputed').map(([id]) => id);
 }
