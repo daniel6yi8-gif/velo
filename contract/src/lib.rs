@@ -87,6 +87,8 @@ const MAX_SHARES: u32 = 8;
 const MAX_TOTAL: i128 = 1_000_000 * 10_000_000; // 1M USDC; also keeps amount * total far inside i128
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
+/// Longest review. The network keeps events for seven days, and the daily payout run finds jobs through them.
+const MAX_REVIEW: u64 = 5 * DAY;
 /// How long the arbiter has. After that nobody, Velo included, can keep the money frozen.
 const ARBITER_SECS: u64 = 5 * DAY;
 
@@ -115,7 +117,7 @@ impl Jobs {
         if payees.is_empty()
             || payees.len() > MAX_SHARES
             || !(60..=365 * DAY).contains(&deliver_secs)
-            || !(60..=30 * DAY).contains(&review_secs)
+            || !(60..=MAX_REVIEW).contains(&review_secs)
         {
             return Err(Error::BadTerms);
         }

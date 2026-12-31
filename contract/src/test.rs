@@ -264,6 +264,7 @@ fn bad_terms_are_refused() {
     assert_eq!(try_fund(ok.clone(), 0, REVIEW), bad);
     assert_eq!(try_fund(ok.clone(), u64::MAX, REVIEW), bad);
     assert_eq!(try_fund(ok.clone(), soon, 0), bad);
+    assert_eq!(try_fund(ok.clone(), soon, MAX_REVIEW + 1), bad);
     assert_eq!(try_fund(ok, soon, u64::MAX), bad);
     assert!(try_fund(vec![e, (t.lead.clone(), 9999)], soon, REVIEW).is_some()); // more than the client has
     assert_eq!(t.money(), (5000, 0, 0, 0));
