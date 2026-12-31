@@ -1,7 +1,8 @@
 //! Paid by default. A client locks the full price before work starts. Once the lead worker marks the job
 //! delivered, a review clock runs; if the client says nothing, anyone can release and every payee is paid
 //! in one transaction. There is no admin, no upgrade and no way for Velo to move the money: the arbiter can
-//! only split a job the client has objected to, and only between that job's payees and its client.
+//! only split a job the client has objected to, and only between that job's payees and its client. If the arbiter
+//! stays silent for five days, anyone can close the dispute with an even split.
 #![no_std]
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token::TokenClient,
@@ -60,6 +61,8 @@ pub struct Job {
     pub review_secs: u64,
     /// When silence becomes consent. 0 until delivered.
     pub release_at: u64,
+    /// When an unanswered dispute can be split evenly by anyone. 0 unless the client objected.
+    pub split_at: u64,
     /// What goes back to the client, and whether their account could receive it.
     pub back: i128,
     pub back_paid: bool,
@@ -84,6 +87,8 @@ const MAX_SHARES: u32 = 8;
 const MAX_TOTAL: i128 = 1_000_000 * 10_000_000; // 1M USDC; also keeps amount * total far inside i128
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
+/// How long the arbiter has. After that nobody, Velo included, can keep the money frozen.
+const ARBITER_SECS: u64 = 5 * DAY;
 
 #[contract]
 pub struct Jobs;
@@ -149,6 +154,7 @@ impl Jobs {
             deliver_by: env.ledger().timestamp() + deliver_secs,
             review_secs,
             release_at: 0,
+            split_at: 0,
             back: 0,
             back_paid: false,
             status: Status::Funded,
@@ -206,6 +212,7 @@ impl Jobs {
         if env.ledger().timestamp() >= job.release_at {
             return Err(Error::TooLate);
         }
+        job.split_at = env.ledger().timestamp() + ARBITER_SECS;
         job.status = Status::Disputed;
         save(&env, &id, &job);
         Ok(())
@@ -275,6 +282,18 @@ impl Jobs {
             return Err(Error::BadTerms);
         }
         settle(&env, &id, job, to_workers);
+        Ok(())
+    }
+
+    /// The arbiter never answered: anyone can close the dispute with an even split between the workers and the client.
+    pub fn split(env: Env, id: BytesN<32>) -> Result<(), Error> {
+        let job = load(&env, &id)?;
+        expect(&job, &[Status::Disputed])?;
+        if env.ledger().timestamp() < job.split_at {
+            return Err(Error::TooEarly);
+        }
+        let half = job.total / 2;
+        settle(&env, &id, job, half);
         Ok(())
     }
 

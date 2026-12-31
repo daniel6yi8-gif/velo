@@ -167,7 +167,7 @@ fn objection_stops_the_clock_and_a_split_loses_nothing() {
         let id = t.fund();
         t.jobs.deliver(&id);
         t.jobs.object(&id);
-        t.wait(365 * DAY);
+        t.wait(ARBITER_SECS - 1);
         assert_eq!(t.jobs.try_release(&id), Err(Ok(Error::WrongStatus)));
         assert_eq!(
             t.jobs.try_refund(&id, &t.client),
@@ -356,4 +356,35 @@ fn a_payee_can_change_their_mind_about_returning_the_money() {
         t.jobs.try_keep_share(&id, &t.sub),
         Err(Ok(Error::WrongStatus))
     );
+}
+
+#[test]
+fn a_silent_arbiter_cannot_freeze_the_money() {
+    let t = setup();
+    let id = t.fund();
+    assert_eq!(t.jobs.try_split(&id), Err(Ok(Error::WrongStatus)));
+    t.jobs.deliver(&id);
+    t.wait(REVIEW - 1);
+    assert_eq!(t.jobs.try_split(&id), Err(Ok(Error::WrongStatus)));
+    t.jobs.object(&id);
+    t.wait(ARBITER_SECS - 1);
+    assert_eq!(t.jobs.try_split(&id), Err(Ok(Error::TooEarly)));
+    t.wait(1);
+    t.env.mock_auths(&[]); // anyone, with no signature from the people involved
+    t.jobs.split(&id);
+    assert_eq!(t.money(), (4000, 750, 250, 0));
+    assert_eq!(t.jobs.try_split(&id), Err(Ok(Error::WrongStatus)));
+}
+
+#[test]
+fn an_uneven_total_splits_without_losing_a_unit() {
+    let t = setup();
+    let pay = vec![&t.env, (t.lead.clone(), 2i128), (t.sub.clone(), 1i128)];
+    let id = t.jobs.fund(&t.client, &pay, &t.terms(), &DAY, &REVIEW);
+    t.jobs.deliver(&id);
+    t.jobs.object(&id);
+    t.wait(ARBITER_SECS);
+    t.jobs.split(&id);
+    let (client, lead, sub, locked) = t.money();
+    assert_eq!((client + lead + sub, locked), (5000, 0));
 }
