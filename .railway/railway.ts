@@ -53,7 +53,7 @@ export default defineRailway(() => {
     source,
     build: docker('frontend'),
     healthcheck: '/docs',
-    env: { PORT: '3000', API_URL: 'http://api.railway.internal:3001', SITE_URL: preserve(), NEXT_PUBLIC_STELLAR_NETWORK: 'testnet' },
+    env: { PORT: '3000', API_URL: 'http://api.railway.internal:3001', SITE_URL: preserve(), CRON_SECRET: preserve(), NEXT_PUBLIC_STELLAR_NETWORK: 'testnet' },
   });
 
   return project('velo', { resources: [db, api, reconciler, web] });

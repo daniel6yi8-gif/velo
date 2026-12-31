@@ -28,12 +28,20 @@ export default function Demo() {
     try { const r = await f((h) => { tx = h; }); setLines((l) => [...l.slice(0, -1), { text: after, tx }]); return r; }
     catch (e) { setLines((l) => l.slice(0, -1)); throw e; }
   }
-  const look = async () => { if (cast.current) { const b = await balances(cast.current); if (b) setMoney(b); } };
+  const shown = useRef('');
+  /** Balances come from another server than contract results, so wait for them to move before showing them. */
+  const look = async () => {
+    for (let i = 0; i < 10 && cast.current; i++) {
+      const b = await balances(cast.current), now = JSON.stringify(b);
+      if (b && now !== shown.current) { shown.current = now; setMoney(b); return; }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  };
   const stop = (e: unknown) => { setError(errMsg(e)); setStage('stopped'); };
 
   async function start() {
     const mine = ++run.current, on = () => run.current === mine;
-    setLines([]); setMoney(null); setEnd(undefined); setError(''); setJob(null); setLeft(null); setStage('running');
+    shown.current = ''; setLines([]); setMoney(null); setEnd(undefined); setError(''); setJob(null); setLeft(null); setStage('running');
     try {
       const c = await line('Opening three test accounts…', 'A client, Ada and Sam each have a test account.', hire);
       if (!on()) return;
@@ -115,7 +123,7 @@ export default function Demo() {
       {stage === 'silence' && left !== null && <div className="card">
         <p className="muted">The client is saying nothing. Everyone is paid in</p>
         <p className="amount" role="timer">{countdown(left)}</p>
-        <button onClick={object}>Be the client and object</button>
+        {left > 15_000 ? <button onClick={object}>Be the client and object</button> : <p className="muted">Too late to object now: it would not arrive in time.</p>}
       </div>}
       {stage === 'hold' && <div className="card">
         <h3>How does it end?</h3>

@@ -1,4 +1,4 @@
-import { act, Declined, fromHex, openAccount, TEST_USDC_ISSUER, toHex, useKey } from './jobs';
+import { act, Declined, fromHex, openAccount, seen, TEST_USDC_ISSUER, toHex, useKey } from './jobs';
 import { toStroops } from './money';
 import { encode, fingerprint, type Offer } from './offer';
 
@@ -23,6 +23,7 @@ export async function hire(onSent: (hash: string) => void): Promise<Cast> {
       .setTimeout(120).build();
     tx.sign(client, ada, sam);
     onSent((await horizon.submitTransaction(tx)).hash);
+    await seen(sam.publicKey());
   } catch { throw new Declined('The test accounts couldn’t be set up. Stellar’s testnet may be busy; try again.'); }
   return { client: useKey(client), ada: useKey(ada), sam: useKey(sam) };
 }

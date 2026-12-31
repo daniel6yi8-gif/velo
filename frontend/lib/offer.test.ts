@@ -21,7 +21,7 @@ test('locked terms must equal the offer exactly', () => {
   assert.equal(matches({ ...job, review_secs: 61n }, o), false);
 });
 test('refuses hostile or broken links', () => {
-  for (const s of ['', '#', '#!!', '#' + btoa('null'), '#' + btoa('{"v":3}'), encode({ ...o, v: 2 as 3 }), encode({ ...o, payees: [] }), encode({ ...o, payees: [{ ...o.payees[0], address: 'javascript:1' }] }), encode({ ...o, payees: [{ ...o.payees[0], amount: '-5' }] }), encode({ ...o, reviewSecs: 1 }), encode({ ...o, expires: undefined as unknown as number }), encode({ ...o, expires: 1e300 }), encode({ ...o, deliverSecs: 'x' as unknown as number })]) assert.equal(decode(s), null, s.slice(0, 40));
+  for (const s of ['', '#', '#!!', '#' + btoa('null'), '#' + btoa('{"v":3}'), encode({ ...o, v: 2 as 3 }), encode({ ...o, payees: [] }), encode({ ...o, payees: [{ ...o.payees[0], address: 'javascript:1' }] }), encode({ ...o, payees: [{ ...o.payees[0], amount: '-5' }] }), encode({ ...o, reviewSecs: 1 }), encode({ ...o, reviewSecs: 6 * 86400 }), encode({ ...o, expires: undefined as unknown as number }), encode({ ...o, expires: 1e300 }), encode({ ...o, deliverSecs: 'x' as unknown as number })]) assert.equal(decode(s), null, s.slice(0, 40));
   assert.match(problem({ ...o, payees: [{ ...o.payees[0], amount: '1000001' }] }) ?? '', /1,000,000/);
 });
 test('a mistyped address is caught before the link exists', () => {

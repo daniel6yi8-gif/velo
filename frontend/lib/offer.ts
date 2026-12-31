@@ -33,7 +33,7 @@ export function problem(o: Offer): string | null {
   }
   if (total > 10_000_000_000_000n) return 'A job can hold up to 1,000,000 USDC.';
   if (!Number.isSafeInteger(o.expires) || o.expires <= 0 || o.expires > 8_000_000_000) return 'Check the dates.';
-  if (!within(o.deliverSecs, 365 * 86400) || !within(o.reviewSecs, 30 * 86400)) return 'Check the dates.';
+  if (!within(o.deliverSecs, 365 * 86400) || !within(o.reviewSecs, 5 * 86400)) return 'Check the dates.';
   return null;
 }
 

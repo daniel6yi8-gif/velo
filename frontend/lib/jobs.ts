@@ -1,6 +1,6 @@
 import type { contract as Contract, Keypair } from '@stellar/stellar-sdk';
 
-export const JOBS_CONTRACT = process.env.NEXT_PUBLIC_JOBS_CONTRACT || 'CDWETPQSEBMZWBBFWDAIZHIWPAZHE7JP3WYNTRM6CLWN2SUGCTLEOGWL';
+export const JOBS_CONTRACT = process.env.NEXT_PUBLIC_JOBS_CONTRACT || 'CD4ZGT6RSM7ANXTIBL23ORSRXWO3DI4TE4PGHOUGF7QO5CJ2UXLLTXWK';
 /** Issues the test USDC that JOBS_CONTRACT holds, and keeps a standing offer to sell it for free test XLM (scripts/test-money.sh).
     Another contract may hold another token, so without its issuer there is no button rather than the wrong money. */
 export const TEST_USDC_ISSUER = process.env.NEXT_PUBLIC_TEST_USDC_ISSUER || (process.env.NEXT_PUBLIC_JOBS_CONTRACT ? '' : 'GDMT7QRULFNJWQIQCRLWFBUV4VHJTQ44ST2SUKVWHESOUVZ6U2FN3OR7');
@@ -12,7 +12,7 @@ export const STATUS = ['funded', 'delivered', 'disputed', 'released', 'refunded'
 export type Job = { client: string; shares: { to: string; amount: bigint; due: bigint; paid: boolean; returns: boolean }[]; total: bigint; back: bigint; back_paid: boolean; terms: Uint8Array; deliver_secs: bigint; deliver_by: bigint; review_secs: bigint; release_at: bigint; split_at: bigint; status: number };
 type Result<T> = { isErr(): boolean; unwrap(): T };
 type Tx<T> = Contract.AssembledTransaction<Result<T>>;
-type Jobs = Contract.Client & Record<'get' | 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'keep_share' | 'split' | 'fund', (args: Record<string, unknown>) => Promise<Tx<unknown>>>
+type Jobs = Contract.Client & Record<'get' | 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'keep_share' | 'split' | 'fund', (args: Record<string, unknown>, options?: { timeoutInSeconds: number }) => Promise<Tx<unknown>>>
   & { find(args: Record<string, unknown>): Promise<{ result: Uint8Array | undefined }> };
 
 /** Throwaway testnet keys made by this page or process. They live in memory only and never hold anyone's money. */
@@ -65,10 +65,21 @@ export async function connect(): Promise<string> {
   return address;
 }
 
+/** Contract calls go through another server than the one that opens accounts, and it can be a few seconds behind. */
+export async function seen(address: string): Promise<void> {
+  const { rpc } = await import('@stellar/stellar-sdk');
+  const server = new rpc.Server(RPC);
+  for (let i = 0; i < 12; i++) {
+    try { await server.getAccount(address); return; } catch { await new Promise((r) => setTimeout(r, 1000)); }
+  }
+  throw new Declined('Stellar is slow right now. Try again in a minute.');
+}
+
 /** Stellar's own faucet opens a testnet account with free test XLM. */
 export async function openAccount(address: string): Promise<void> {
   const r = await fetch(`https://friendbot.stellar.org/?addr=${address}`).catch(() => { throw new Declined('Can’t reach Stellar right now. Nothing happened; try again.'); });
   if (!r.ok) throw new Declined('Stellar’s free test account service is busy. Try again in a minute.');
+  await seen(address);
 }
 
 /** Gives a wallet test USDC with one signature: it buys from Velo's standing testnet offer. No server or secret is involved. */
@@ -125,7 +136,7 @@ export async function act<T = void>(address: string, method: 'deliver' | 'approv
   const job = await jobs(address).catch(() => { throw new Declined('Can’t reach Stellar right now. Nothing happened; try again.'); });
   let tx: Tx<unknown>, refused: boolean;
   // Reading `result` throws when the token itself refuses (no balance, no trustline), so it belongs in here.
-  try { tx = await job[method](args); refused = tx.result.isErr(); }
+  try { tx = await job[method](args, throwaway.has(address) ? { timeoutInSeconds: 30 } : undefined); refused = tx.result.isErr(); }
   catch { throw new Declined(method === 'fund' ? 'This payment can’t go through. Check that this account holds enough of Velo’s test USDC and is on Test Net.' : 'Stellar refused that step. The job may have just changed; try again.'); }
   if (refused) throw new Declined('That isn’t possible right now. The job may have just changed.');
   let sent: Awaited<ReturnType<typeof tx.signAndSend>> | undefined;
@@ -144,20 +155,31 @@ export function overdue(job: Pick<Job, 'status' | 'release_at' | 'split_at'>, no
   return null;
 }
 
-let helper: Promise<string> | undefined;
-/** Closes an overdue job from a fresh throwaway account, so nobody needs a wallet for silence to pay. The contract decides who gets what. */
-export async function settleOverdue(id: string): Promise<void> {
+/** A fresh throwaway account that can press "release" for people without a wallet. */
+export async function hireHelper(): Promise<string> {
+  const a = useKey((await import('@stellar/stellar-sdk')).Keypair.random());
+  await openAccount(a);
+  return a;
+}
+let pageHelper: Promise<string> | undefined;
+
+/** Closes an overdue job, so nobody needs a wallet for silence to pay. The contract decides who gets what. Rejects if it isn't closed within 45 seconds. */
+export async function settleOverdue(id: string, helper?: string): Promise<void> {
   const [job, now] = await Promise.all([getJob(id), ledgerTime()]);
   const what = job && overdue(job, now);
   if (!what) return;
-  helper ??= (async () => { const a = useKey((await import('@stellar/stellar-sdk')).Keypair.random()); await openAccount(a); return a; })();
-  helper.catch(() => { helper = undefined; });
-  try { await act(await helper, what, { id: fromHex(id) }); }
+  const close = async () => {
+    if (!helper) { pageHelper ??= hireHelper(); pageHelper.catch(() => { pageHelper = undefined; }); }
+    await act(helper ?? await pageHelper!, what, { id: fromHex(id) });
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timed out')), 45_000); });
+  try { await Promise.race([close(), late]); }
   catch (e) {
     const after = await getJob(id).catch(() => null);
     if (after && after.status !== job.status) return; // someone else closed it first, which is just as good
     throw e;
-  }
+  } finally { clearTimeout(timer); }
 }
 
 /** Ids of jobs whose latest event left them delivered or disputed. The network keeps seven days of events. */
