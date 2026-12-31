@@ -1,8 +1,9 @@
 import type { contract as Contract } from '@stellar/stellar-sdk';
 
-export const JOBS_CONTRACT = process.env.NEXT_PUBLIC_JOBS_CONTRACT || 'CD7CUWXOBXHT7B4H5T3RR66J55XT46NPP4BELQOQ6U32YSJ7XDIJEBDR';
-/** Issues the test USDC that JOBS_CONTRACT holds, and keeps a standing offer to sell it for free test XLM (scripts/test-money.sh). */
-const TEST_USDC_ISSUER = 'GDMT7QRULFNJWQIQCRLWFBUV4VHJTQ44ST2SUKVWHESOUVZ6U2FN3OR7';
+export const JOBS_CONTRACT = process.env.NEXT_PUBLIC_JOBS_CONTRACT || 'CDDZRXDFHRSRNL5SASAQSPYG47WCASDSTNOIAS6MOB25GHOZ6CQBYYST';
+/** Issues the test USDC that JOBS_CONTRACT holds, and keeps a standing offer to sell it for free test XLM (scripts/test-money.sh).
+    Another contract may hold another token, so without its issuer there is no button rather than the wrong money. */
+export const TEST_USDC_ISSUER = process.env.NEXT_PUBLIC_TEST_USDC_ISSUER || (process.env.NEXT_PUBLIC_JOBS_CONTRACT ? '' : 'GDMT7QRULFNJWQIQCRLWFBUV4VHJTQ44ST2SUKVWHESOUVZ6U2FN3OR7');
 const HORIZON = 'https://horizon-testnet.stellar.org';
 const RPC = 'https://soroban-testnet.stellar.org';
 const PASSPHRASE = 'Test SDF Network ; September 2015'; // the prototype is testnet-only on purpose
@@ -11,7 +12,7 @@ export const STATUS = ['funded', 'delivered', 'disputed', 'released', 'refunded'
 export type Job = { client: string; shares: { to: string; amount: bigint; due: bigint; paid: boolean; returns: boolean }[]; total: bigint; back: bigint; back_paid: boolean; terms: Uint8Array; deliver_secs: bigint; deliver_by: bigint; review_secs: bigint; release_at: bigint; status: number };
 type Result<T> = { isErr(): boolean; unwrap(): T };
 type Tx<T> = Contract.AssembledTransaction<Result<T>>;
-type Jobs = Contract.Client & Record<'get' | 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'fund', (args: Record<string, unknown>) => Promise<Tx<unknown>>>
+type Jobs = Contract.Client & Record<'get' | 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'keep_share' | 'fund', (args: Record<string, unknown>) => Promise<Tx<unknown>>>
   & { find(args: Record<string, unknown>): Promise<{ result: Uint8Array | undefined }> };
 
 const cache = new Map<string, Promise<Jobs>>();
@@ -103,7 +104,7 @@ export async function findJob(client: string, terms: Uint8Array): Promise<Uint8A
   catch { throw new Declined('Can’t reach Stellar right now. Nothing happened; try again.'); }
 }
 
-export async function act<T = void>(address: string, method: 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'fund', args: Record<string, unknown>): Promise<T> {
+export async function act<T = void>(address: string, method: 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'keep_share' | 'fund', args: Record<string, unknown>): Promise<T> {
   const job = await jobs(address).catch(() => { throw new Declined('Can’t reach Stellar right now. Nothing happened; try again.'); });
   let tx: Tx<unknown>, refused: boolean;
   // Reading `result` throws when the token itself refuses (no balance, no trustline), so it belongs in here.

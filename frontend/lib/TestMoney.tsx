@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { errMsg } from './api';
-import { getTestMoney } from './jobs';
+import { getTestMoney, TEST_USDC_ISSUER } from './jobs';
 import { fmt } from './money';
 
 const USUAL = 10_000_000_000n; // 1,000 USDC
@@ -11,6 +11,7 @@ export function TestMoney({ need = 0n }: { need?: bigint }) {
   const amount = need > USUAL ? need : USUAL;
   const [state, setState] = useState<'' | 'busy' | 'done'>('');
   const [error, setError] = useState('');
+  if (!TEST_USDC_ISSUER) return null;
   async function get() {
     setState('busy'); setError('');
     try { await getTestMoney(amount); setState('done'); } catch (e) { setError(errMsg(e)); setState(''); }

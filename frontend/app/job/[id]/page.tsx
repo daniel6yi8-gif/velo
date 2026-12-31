@@ -66,7 +66,7 @@ export default function JobPage() {
   const SUB = {
     funded: wrong ? 'What the client locked doesn’t match this link. The amounts below are what is really locked. Sort it out with them first.' : !offer ? 'Money is locked. Check the terms with the full link before you start.' : overdue ? 'The delivery date has passed. The client can take the money back.' : 'The money is locked. Start work.',
     delivered: due ? 'The client didn’t object. Everyone can be paid now.' : 'Silence pays. Unless the client objects before this reaches zero, anyone on the job can release the money to everyone.',
-    disputed: 'The client objected. The money stays locked until both sides agree or Velo’s arbiter decides.',
+    disputed: 'The client objected. The money stays locked until the client drops the objection, everyone being paid agrees to return it, or Velo’s arbiter decides.',
     released: split ? 'The arbiter divided the money between the workers and the client.' : 'Everyone was paid in the same transaction.', refunded: owedBack ? 'The full amount belongs to the client again.' : 'The full amount went back to the client.',
   }[s];
   return (
@@ -91,9 +91,10 @@ export default function JobPage() {
         {role === 'lead' && s === 'funded' && !overdue && <button className="primary" disabled={busy} onClick={run('deliver', {}, `Mark this as delivered? The client then has ${span(Number(job.review_secs))} to object.`)}>I’ve delivered</button>}
         {me && due && <button className="primary" disabled={busy} onClick={run('release')}>Pay everyone now</button>}
         {role === 'client' && ['funded', 'delivered', 'disputed'].includes(s) && !due && <button className="primary" disabled={busy} onClick={run('approve', {}, `Pay ${fmt(job.total)} USDC now? This can’t be undone.`)}>{s === 'disputed' ? 'Drop objection and pay' : 'Approve and pay now'}</button>}
-        {role === 'client' && s === 'delivered' && !due && <button disabled={busy} onClick={run('object', {}, 'Object to this delivery? The money stays locked until you agree or the arbiter decides.')}>Object</button>}
+        {role === 'client' && s === 'delivered' && !due && <button disabled={busy} onClick={run('object', {}, 'Object to this delivery? The money stays locked until you drop the objection, everyone being paid agrees to return it, or the arbiter decides.')}>Object</button>}
         {role === 'client' && overdue && <button disabled={busy} onClick={run('refund', { by: me })}>Take the money back</button>}
-        {mine && ['funded', 'delivered', 'disputed'].includes(s) && !due && !job.shares.every((x) => x.to !== me || x.returns) && <button className="link" disabled={busy} onClick={run('refund', { by: me }, 'Agree to return the full amount to the client? Once everyone being paid agrees, nobody on this job gets paid.')}>Agree to return the money</button>}
+        {mine && ['funded', 'delivered', 'disputed'].includes(s) && !due && !job.shares.every((x) => x.to !== me || x.returns) && <button className="link" disabled={busy} onClick={run('refund', { by: me }, 'Agree to return the full amount to the client? Once everyone being paid agrees, nobody on this job gets paid. You can change your mind until then.')}>Agree to return the money</button>}
+        {mine && ['funded', 'delivered', 'disputed'].includes(s) && job.shares.some((x) => x.to === me && x.returns) && <button className="link" disabled={busy} onClick={run('keep_share', { by: me })}>Keep my share after all</button>}
         {me && s === 'released' && job.shares.map((x, i) => !x.paid && <button key={i} className="primary" disabled={busy} onClick={run('claim', { index: i })}>Send waiting money</button>)}
         {me && owedBack && <button className="primary" disabled={busy} onClick={run('claim_back')}>Send the client’s money</button>}
       </div>

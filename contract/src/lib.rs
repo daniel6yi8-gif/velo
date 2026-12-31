@@ -245,6 +245,27 @@ impl Jobs {
         Ok(())
     }
 
+    /// A payee takes back their agreement to return the money. Possible for as long as the job is open.
+    pub fn keep_share(env: Env, id: BytesN<32>, by: Address) -> Result<(), Error> {
+        by.require_auth();
+        let mut job = load(&env, &id)?;
+        expect(&job, &[Status::Funded, Status::Delivered, Status::Disputed])?;
+        let mut party = false;
+        for i in 0..job.shares.len() {
+            let mut s = job.shares.get_unchecked(i);
+            if s.to == by {
+                party = true;
+                s.returns = false;
+                job.shares.set(i, s);
+            }
+        }
+        if !party {
+            return Err(Error::NotAParty);
+        }
+        save(&env, &id, &job);
+        Ok(())
+    }
+
     /// Disputed jobs only. `to_workers` is split between the payees in their agreed proportions; the rest returns to the client.
     pub fn resolve(env: Env, id: BytesN<32>, to_workers: i128) -> Result<(), Error> {
         arbiter(&env).require_auth();

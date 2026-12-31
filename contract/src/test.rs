@@ -332,3 +332,28 @@ fn clients_with_the_same_terms_get_separate_jobs() {
     assert_eq!(t.jobs.find(&other, &terms), Some(b));
     assert_eq!(t.money(), (4900, 100, 0, 100));
 }
+
+#[test]
+fn a_payee_can_change_their_mind_about_returning_the_money() {
+    let t = setup();
+    let id = t.fund();
+    t.jobs.deliver(&id);
+    t.jobs.refund(&id, &t.sub);
+    t.jobs.object(&id);
+    assert_eq!(
+        t.jobs.try_keep_share(&id, &t.client),
+        Err(Ok(Error::NotAParty))
+    );
+    t.jobs.keep_share(&id, &t.sub);
+    t.jobs.refund(&id, &t.lead);
+    assert_eq!(t.money(), (3000, 0, 0, 2000)); // the lead agreed, the sub no longer does
+    t.env.mock_auths(&[]);
+    assert!(t.jobs.try_keep_share(&id, &t.lead).is_err()); // nobody can change it for them
+    t.env.mock_all_auths();
+    t.jobs.resolve(&id, &2000);
+    assert_eq!(t.money(), (3000, 1500, 500, 0));
+    assert_eq!(
+        t.jobs.try_keep_share(&id, &t.sub),
+        Err(Ok(Error::WrongStatus))
+    );
+}

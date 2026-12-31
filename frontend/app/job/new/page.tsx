@@ -18,7 +18,7 @@ export default function NewJob() {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const offer: Offer = {
-      v: 2, id: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join(''), title: String(f.get('title')).trim(), details: String(f.get('details')).trim(),
+      v: 3, expires: Math.floor(Date.now() / 1000) + 14 * 86400, id: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join(''), title: String(f.get('title')).trim(), details: String(f.get('details')).trim(),
       payees: people.map((p) => ({ name: p.name.trim(), address: p.address.trim(), amount: p.amount.trim() })),
       deliverSecs: Number(f.get('days')) * 86400, reviewSecs: Number(f.get('review')),
     };
@@ -60,7 +60,7 @@ export default function NewJob() {
       {link && (
         <div className="card" role="status">
           <h3>Send this to your client</h3>
-          <p className="muted">Don’t start work yet. Once they lock the money, they get a job page to share with you.</p>
+          <p className="muted">Don’t start work yet. The link works for 14 days. Once they lock the money, they get a job page to share with you.</p>
           <p className="mono break clip" data-link={link}>{link}</p>
           <div className="actions"><Copy text={link} label="Copy link" className="primary" /><a href={link} target="_blank" rel="noreferrer">See what they’ll see</a></div>
         </div>)}

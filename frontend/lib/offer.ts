@@ -2,7 +2,7 @@ import { toStroops } from './money.ts';
 
 export type Payee = { name: string; address: string; amount: string };
 /** Travels in the link's #fragment, which browsers never send to a server. payees[0] is the lead worker. */
-export type Offer = { v: 2; id: string; title: string; details: string; payees: Payee[]; deliverSecs: number; reviewSecs: number };
+export type Offer = { v: 3; id: string; expires: number; title: string; details: string; payees: Payee[]; deliverSecs: number; reviewSecs: number };
 
 /** Checks the address's built-in checksum too, so a typo is caught here and not at payment. */
 function isAddress(a: unknown): a is string {
@@ -32,6 +32,7 @@ export function problem(o: Offer): string | null {
     total += n;
   }
   if (total > 10_000_000_000_000n) return 'A job can hold up to 1,000,000 USDC.';
+  if (!Number.isSafeInteger(o.expires) || o.expires <= 0 || o.expires > 8_000_000_000) return 'Check the dates.';
   if (!within(o.deliverSecs, 365 * 86400) || !within(o.reviewSecs, 30 * 86400)) return 'Check the dates.';
   return null;
 }
@@ -48,8 +49,8 @@ export function encode(o: Offer): string {
 export function decode(fragment: string): Offer | null {
   try {
     const raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(fragment.replace(/^#/, '').replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
-    if (raw?.v !== 2 || typeof raw.id !== 'string' || typeof raw.title !== 'string' || typeof raw.details !== 'string' || !Array.isArray(raw.payees)) return null;
-    const o: Offer = { v: 2, id: raw.id, title: raw.title, details: raw.details, deliverSecs: raw.deliverSecs, reviewSecs: raw.reviewSecs, payees: raw.payees.map((p: Payee) => ({ name: String(p?.name ?? '').slice(0, 60), address: p?.address, amount: String(p?.amount ?? '') })) };
+    if (raw?.v !== 3 || typeof raw.id !== 'string' || typeof raw.title !== 'string' || typeof raw.details !== 'string' || !Array.isArray(raw.payees)) return null;
+    const o: Offer = { v: 3, id: raw.id, expires: raw.expires, title: raw.title, details: raw.details, deliverSecs: raw.deliverSecs, reviewSecs: raw.reviewSecs, payees: raw.payees.map((p: Payee) => ({ name: String(p?.name ?? '').slice(0, 60), address: p?.address, amount: String(p?.amount ?? '') })) };
     return problem(o) ? null : o;
   } catch { return null; }
 }

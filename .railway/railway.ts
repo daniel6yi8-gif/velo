@@ -52,7 +52,7 @@ export default defineRailway(() => {
   const web = service('web', {
     source,
     build: docker('frontend'),
-    healthcheck: '/login',
+    healthcheck: '/docs',
     env: { PORT: '3000', API_URL: 'http://api.railway.internal:3001', SITE_URL: preserve(), NEXT_PUBLIC_STELLAR_NETWORK: 'testnet' },
   });
 

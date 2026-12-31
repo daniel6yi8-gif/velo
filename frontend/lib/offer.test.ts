@@ -4,7 +4,7 @@ import { decode, encode, fingerprint, matches, problem, span, total, type Offer 
 
 const G = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 const H = 'GABUFC4WHYU5TZFHRLAIUFI3GNVKC6FBCLZEOKOASE2SHHHYYMKYKJQZ';
-const o: Offer = { v: 2, id: 'x1', title: 'Logo — “v2” 🎨', details: '', payees: [{ name: 'Ada', address: G, amount: '1.5' }, { name: 'Sam', address: H, amount: '0.5' }], deliverSecs: 86400, reviewSecs: 60 };
+const o: Offer = { v: 3, id: 'x1', expires: 1800000000, title: 'Logo — “v2” 🎨', details: '', payees: [{ name: 'Ada', address: G, amount: '1.5' }, { name: 'Sam', address: H, amount: '0.5' }], deliverSecs: 86400, reviewSecs: 60 };
 
 test('round trip keeps every character', () => { assert.deepEqual(decode('#' + encode(o)), o); assert.equal(total(o), 20_000_000n); });
 test('fingerprint changes when anything in the link changes', async () => {
@@ -21,7 +21,7 @@ test('locked terms must equal the offer exactly', () => {
   assert.equal(matches({ ...job, review_secs: 61n }, o), false);
 });
 test('refuses hostile or broken links', () => {
-  for (const s of ['', '#', '#!!', '#' + btoa('null'), '#' + btoa('{"v":2}'), encode({ ...o, v: 1 as 2 }), encode({ ...o, payees: [] }), encode({ ...o, payees: [{ ...o.payees[0], address: 'javascript:1' }] }), encode({ ...o, payees: [{ ...o.payees[0], amount: '-5' }] }), encode({ ...o, reviewSecs: 1 }), encode({ ...o, deliverSecs: 'x' as unknown as number })]) assert.equal(decode(s), null, s.slice(0, 40));
+  for (const s of ['', '#', '#!!', '#' + btoa('null'), '#' + btoa('{"v":3}'), encode({ ...o, v: 2 as 3 }), encode({ ...o, payees: [] }), encode({ ...o, payees: [{ ...o.payees[0], address: 'javascript:1' }] }), encode({ ...o, payees: [{ ...o.payees[0], amount: '-5' }] }), encode({ ...o, reviewSecs: 1 }), encode({ ...o, expires: undefined as unknown as number }), encode({ ...o, expires: 1e300 }), encode({ ...o, deliverSecs: 'x' as unknown as number })]) assert.equal(decode(s), null, s.slice(0, 40));
   assert.match(problem({ ...o, payees: [{ ...o.payees[0], amount: '1000001' }] }) ?? '', /1,000,000/);
 });
 test('a mistyped address is caught before the link exists', () => {

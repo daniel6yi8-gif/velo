@@ -1,8 +1,8 @@
 'use client';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { errMsg } from '../../../lib/api';
-import { act, connect, Declined, findJob, toHex, warm } from '../../../lib/jobs';
+import { errMsg, when } from '../../../lib/api';
+import { act, connect, Declined, findJob, ledgerTime, toHex, warm } from '../../../lib/jobs';
 import { fmt, toStroops } from '../../../lib/money';
 import { TestMoney } from '../../../lib/TestMoney';
 import { decode, fingerprint, span, total, type Offer } from '../../../lib/offer';
@@ -12,6 +12,8 @@ export default function OfferPage() {
   const [offer, setOffer] = useState<Offer | null | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [now, setNow] = useState(0); // Stellar's clock, in seconds
+  useEffect(() => { ledgerTime().then(setNow, () => undefined); }, []);
   useEffect(() => { warm(); const read = () => setOffer(decode(location.hash)); read(); addEventListener('hashchange', read); return () => removeEventListener('hashchange', read); }, []);
 
   if (offer === undefined) return <p className="muted">Loading…</p>;
@@ -24,7 +26,9 @@ export default function OfferPage() {
       const hash = location.hash, me = await connect();
       if (o.payees.some((p) => p.address === me)) throw new Declined('This wallet is one of the people being paid. The client has to lock the money from their own wallet.');
       const terms = await fingerprint(hash);
-      const id = (await findJob(me, terms)) ?? await act<Uint8Array>(me, 'fund', { client: me, payees: o.payees.map((p) => [p.address, toStroops(p.amount)]), terms, deliver_secs: BigInt(o.deliverSecs), review_secs: BigInt(o.reviewSecs) });
+      const known = await findJob(me, terms);
+      if (!known && await ledgerTime().catch(() => { throw new Declined('Can’t reach Stellar right now. Nothing happened; try again.'); }) >= o.expires) { setNow(o.expires); throw new Declined(`This offer has expired. Ask ${lead} for a new link.`); }
+      const id = known ?? await act<Uint8Array>(me, 'fund', { client: me, payees: o.payees.map((p) => [p.address, toStroops(p.amount)]), terms, deliver_secs: BigInt(o.deliverSecs), review_secs: BigInt(o.reviewSecs) });
       router.push(`/job/${toHex(id)}${hash}`);
     } catch (e) { setError(errMsg(e)); setBusy(false); }
   }
@@ -41,9 +45,10 @@ export default function OfferPage() {
         <li>It’s locked in a contract on Stellar. {lead} can’t take it, and neither can Velo.</li>
         <li>If nothing is delivered within <strong>{span(offer.deliverSecs)}</strong> of locking it, you can take it all back.</li>
         <li>After delivery you have <strong>{span(offer.reviewSecs)}</strong> to object. <strong>If you say nothing, everyone is paid.</strong></li>
-        <li>If you object, the money stays locked until you two agree or Velo’s arbiter decides how to split it.</li>
+        <li>If you object, the money stays locked until you drop the objection, everyone being paid agrees to return it, or Velo’s arbiter decides how to split it.</li>
       </ul>
-      <button className="primary full" disabled={busy} onClick={() => lock(offer)}>{busy ? 'Continue in Freighter…' : `Lock ${fmt(total(offer))} USDC`}</button>
+      {now >= offer.expires ? <p className="notice">This offer expired on {when(new Date(offer.expires * 1000).toISOString())}. Ask {lead} for a new link. If you already locked the money, the button still opens your job.</p> : <p className="muted">Offer valid until {when(new Date(offer.expires * 1000).toISOString())}.</p>}
+      <button className="primary full" disabled={busy} onClick={() => lock(offer)}>{busy ? 'Continue in Freighter…' : now >= offer.expires ? 'Open my job' : `Lock ${fmt(total(offer))} USDC`}</button>
       {error && <p className="error" role="alert">{error}</p>}
       <TestMoney need={total(offer)} />
       <p className="muted center">Testnet prototype. Use test USDC only.</p>
