@@ -58,7 +58,7 @@ Migrations run as the API's pre-deploy command (`node dist/migrate.js`). If one 
 | `NEXT_PUBLIC_JOBS_CONTRACT` | web | Optional, paid-by-default prototype. Empty uses the testnet contract in `frontend/lib/jobs.ts`. A build argument: changing it needs a rebuild |
 | `NEXT_PUBLIC_TEST_USDC_ISSUER` | web | Optional, only with your own `NEXT_PUBLIC_JOBS_CONTRACT`: the issuer of the USDC it holds. Empty hides the "Get test USDC" button. A build argument |
 | `PROTOTYPE_ONLY` | web | `1` serves only the paid-by-default prototype, with no API or database. Leave unset otherwise |
-| `CRON_SECRET` | web | Protects `/keeper`, the daily run in `frontend/vercel.json` that pays out overdue jobs nobody has open. Any long random string; without it `/keeper` answers 404. Other hosts: call `/keeper` daily with `Authorization: Bearer <secret>` |
+| `CRON_SECRET` | web | Protects `/keeper`, the daily run in `frontend/vercel.json` that pays out overdue jobs nobody has open. Any long random string; without it `/keeper` answers 404. **Railway and other hosts have no schedule yet:** until something calls `/keeper` daily with `Authorization: Bearer <secret>`, only open job pages pay out |
 
 Set `RESEND_API_KEY` and `EMAIL_FROM` together, or remove both from `railway.ts`. Without them, password reset emails are not sent.
 

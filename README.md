@@ -40,7 +40,7 @@ Normal invoicing makes the freelancer chase and lets the client win by doing not
 | | |
 |---|---|
 | Contract source | [`contract/src/lib.rs`](contract/src/lib.rs), tests in [`contract/src/test.rs`](contract/src/test.rs) |
-| Contract on testnet | [`CDWETPQSEBMZWBBFWDAIZHIWPAZHE7JP3WYNTRM6CLWN2SUGCTLEOGWL`](https://stellar.expert/explorer/testnet/contract/CDWETPQSEBMZWBBFWDAIZHIWPAZHE7JP3WYNTRM6CLWN2SUGCTLEOGWL) |
+| Contract on testnet | [`CD4ZGT6RSM7ANXTIBL23ORSRXWO3DI4TE4PGHOUGF7QO5CJ2UXLLTXWK`](https://stellar.expert/explorer/testnet/contract/CD4ZGT6RSM7ANXTIBL23ORSRXWO3DI4TE4PGHOUGF7QO5CJ2UXLLTXWK) |
 | Web app | [`frontend/app/job`](frontend/app/job), chain code in [`frontend/lib/jobs.ts`](frontend/lib/jobs.ts) |
 | Built with | Soroban (Rust), USDC as a Stellar asset contract, Next.js, Freighter |
 
@@ -58,7 +58,8 @@ scripts/jobs-testnet.sh                                                 # deploy
 
 - The contract hasn't been audited, and holding client money needs legal advice in each market.
 - Nobody is notified yet when a job changes; people keep the job page open or come back to it.
-- If nobody has the page open, payout can take up to a day.
+- If nobody has the page open, payout can take up to a day, and one daily run handles roughly 20 jobs. Real use needs a keeper that runs all the time.
+- Links point at one contract. Moving to a new contract leaves old jobs reachable only on chain.
 - Subcontractors are protected only once the lead marks the job delivered. If the lead never does, the client can take everything back.
 - An even split after a silent arbiter is a blunt rule: a client can object to good work and get half back if the arbiter never acts.
 - Clients need a Stellar wallet. The app buys test USDC for them on testnet; real money needs a card or bank on-ramp.
