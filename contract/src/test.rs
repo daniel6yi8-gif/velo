@@ -55,7 +55,7 @@ impl T<'_> {
     fn now(&self) -> u64 {
         self.env.ledger().timestamp()
     }
-    fn fund(&self) -> u64 {
+    fn fund(&self) -> BytesN<32> {
         self.jobs.fund(
             &self.client,
             &vec![
@@ -118,21 +118,29 @@ fn only_the_right_person_can_act() {
             },
         }]);
     };
-    auth(&t.client, "deliver", (id,).into_val(&t.env));
+    auth(&t.client, "deliver", (id.clone(),).into_val(&t.env));
     assert!(c.try_deliver(&id).is_err());
-    auth(&t.lead, "approve", (id,).into_val(&t.env));
+    auth(&t.lead, "approve", (id.clone(),).into_val(&t.env));
     assert!(c.try_approve(&id).is_err());
-    auth(&stranger, "refund", (id, stranger.clone()).into_val(&t.env));
+    auth(
+        &stranger,
+        "refund",
+        (id.clone(), stranger.clone()).into_val(&t.env),
+    );
     assert_eq!(c.try_refund(&id, &stranger), Err(Ok(Error::NotAParty)));
-    auth(&stranger, "refund", (id, t.lead.clone()).into_val(&t.env));
+    auth(
+        &stranger,
+        "refund",
+        (id.clone(), t.lead.clone()).into_val(&t.env),
+    );
     assert!(c.try_refund(&id, &t.lead).is_err());
-    auth(&t.lead, "deliver", (id,).into_val(&t.env));
+    auth(&t.lead, "deliver", (id.clone(),).into_val(&t.env));
     c.deliver(&id);
-    auth(&t.lead, "object", (id,).into_val(&t.env));
+    auth(&t.lead, "object", (id.clone(),).into_val(&t.env));
     assert!(c.try_object(&id).is_err());
-    auth(&t.client, "object", (id,).into_val(&t.env));
+    auth(&t.client, "object", (id.clone(),).into_val(&t.env));
     c.object(&id);
-    auth(&t.client, "resolve", (id, 0i128).into_val(&t.env));
+    auth(&t.client, "resolve", (id.clone(), 0i128).into_val(&t.env));
     assert!(c.try_resolve(&id, &0).is_err());
     assert_eq!(t.money().3, 2000);
 }
@@ -176,9 +184,9 @@ fn objection_stops_the_clock_and_a_split_loses_nothing() {
 fn the_two_sides_can_settle_a_dispute_themselves() {
     let t = setup();
     let (a, b) = (t.fund(), t.fund());
-    for id in [a, b] {
-        t.jobs.deliver(&id);
-        t.jobs.object(&id);
+    for id in [&a, &b] {
+        t.jobs.deliver(id);
+        t.jobs.object(id);
     }
     t.jobs.approve(&a);
     t.jobs.refund(&b, &t.lead);
@@ -259,7 +267,7 @@ fn bad_terms_are_refused() {
     assert_eq!(try_fund(ok, soon, u64::MAX), bad);
     assert!(try_fund(vec![e, (t.lead.clone(), 9999)], soon, REVIEW).is_some()); // more than the client has
     assert_eq!(t.money(), (5000, 0, 0, 0));
-    assert_eq!(t.jobs.try_get(&1).err(), Some(Ok(Error::NotFound)));
+    assert_eq!(t.jobs.try_get(&t.terms()).err(), Some(Ok(Error::NotFound)));
 }
 
 #[test]
@@ -298,7 +306,7 @@ fn the_same_offer_is_never_funded_twice() {
     let (terms, pay) = (t.terms(), vec![&t.env, (t.lead.clone(), 100i128)]);
     assert_eq!(t.jobs.find(&t.client, &terms), None);
     let id = t.jobs.fund(&t.client, &pay, &terms, &DAY, &REVIEW);
-    assert_eq!(t.jobs.find(&t.client, &terms), Some(id));
+    assert_eq!(t.jobs.find(&t.client, &terms), Some(id.clone()));
     assert_eq!(
         t.jobs.try_fund(&t.client, &pay, &terms, &DAY, &REVIEW),
         Err(Ok(Error::AlreadyFunded))
@@ -308,4 +316,19 @@ fn the_same_offer_is_never_funded_twice() {
     let job = t.jobs.get(&id);
     assert_eq!(job.deliver_by, t.now() + DAY);
     assert_eq!(t.jobs.try_claim_back(&id), Err(Ok(Error::WrongStatus)));
+}
+
+#[test]
+fn clients_with_the_same_terms_get_separate_jobs() {
+    let t = setup();
+    let (terms, pay) = (t.terms(), vec![&t.env, (t.lead.clone(), 100i128)]);
+    let other = Address::generate(&t.env);
+    t.sac.mint(&other, &100);
+    let a = t.jobs.fund(&t.client, &pay, &terms, &DAY, &REVIEW);
+    let b = t.jobs.fund(&other, &pay, &terms, &DAY, &REVIEW);
+    assert_ne!(a, b);
+    t.jobs.approve(&b);
+    assert_eq!(t.jobs.get(&a).status, Status::Funded);
+    assert_eq!(t.jobs.find(&other, &terms), Some(b));
+    assert_eq!(t.money(), (4900, 100, 0, 100));
 }

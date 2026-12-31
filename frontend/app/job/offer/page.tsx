@@ -2,7 +2,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { errMsg } from '../../../lib/api';
-import { act, connect, Declined, findJob, warm } from '../../../lib/jobs';
+import { act, connect, Declined, findJob, toHex, warm } from '../../../lib/jobs';
 import { fmt, toStroops } from '../../../lib/money';
 import { decode, fingerprint, span, total, type Offer } from '../../../lib/offer';
 
@@ -23,8 +23,8 @@ export default function OfferPage() {
       const hash = location.hash, me = await connect();
       if (o.payees.some((p) => p.address === me)) throw new Declined('This wallet is one of the people being paid. The client has to lock the money from their own wallet.');
       const terms = await fingerprint(hash);
-      const id = (await findJob(me, terms)) ?? await act<bigint>(me, 'fund', { client: me, payees: o.payees.map((p) => [p.address, toStroops(p.amount)]), terms, deliver_secs: BigInt(o.deliverSecs), review_secs: BigInt(o.reviewSecs) });
-      router.push(`/job/${id}${hash}`);
+      const id = (await findJob(me, terms)) ?? await act<Uint8Array>(me, 'fund', { client: me, payees: o.payees.map((p) => [p.address, toStroops(p.amount)]), terms, deliver_secs: BigInt(o.deliverSecs), review_secs: BigInt(o.reviewSecs) });
+      router.push(`/job/${toHex(id)}${hash}`);
     } catch (e) { setError(errMsg(e)); setBusy(false); }
   }
 

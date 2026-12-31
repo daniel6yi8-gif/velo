@@ -1,6 +1,6 @@
 import type { contract as Contract } from '@stellar/stellar-sdk';
 
-export const JOBS_CONTRACT = process.env.NEXT_PUBLIC_JOBS_CONTRACT || 'CDQFRQXXTJBL7LD3Y7X5N6JUIN5JSW5HRDK5OFDHYVHVRZN5ZYUBQ5EO';
+export const JOBS_CONTRACT = process.env.NEXT_PUBLIC_JOBS_CONTRACT || 'CD7CUWXOBXHT7B4H5T3RR66J55XT46NPP4BELQOQ6U32YSJ7XDIJEBDR';
 const RPC = 'https://soroban-testnet.stellar.org';
 const PASSPHRASE = 'Test SDF Network ; September 2015'; // the prototype is testnet-only on purpose
 
@@ -9,7 +9,7 @@ export type Job = { client: string; shares: { to: string; amount: bigint; due: b
 type Result<T> = { isErr(): boolean; unwrap(): T };
 type Tx<T> = Contract.AssembledTransaction<Result<T>>;
 type Jobs = Contract.Client & Record<'get' | 'deliver' | 'approve' | 'release' | 'object' | 'refund' | 'claim' | 'claim_back' | 'fund', (args: Record<string, unknown>) => Promise<Tx<unknown>>>
-  & { find(args: Record<string, unknown>): Promise<{ result: bigint | undefined }> };
+  & { find(args: Record<string, unknown>): Promise<{ result: Uint8Array | undefined }> };
 
 const cache = new Map<string, Promise<Jobs>>();
 function jobs(address?: string): Promise<Jobs> {
@@ -43,11 +43,17 @@ export async function connect(): Promise<string> {
   if (!(await f.isConnected()).isConnected) throw new Declined('Freighter isn’t installed in this browser. Get it at freighter.app, then reload.');
   const { address, error } = await f.requestAccess();
   if (error || !address) throw new Declined('Freighter didn’t share your address. Unlock it and try again.');
+  const net = await f.getNetworkDetails();
+  if (net.networkPassphrase && net.networkPassphrase !== PASSPHRASE) throw new Declined('Your wallet is on another network. Open Freighter, switch to Test Net, then try again.');
   return address;
 }
 
+/** Job ids are 32 bytes, written as 64 hex characters in links. */
+export const toHex = (id: Uint8Array) => Array.from(id, (b) => b.toString(16).padStart(2, '0')).join('');
+export const fromHex = (id: string) => Uint8Array.from(id.match(/../g) ?? [], (h) => parseInt(h, 16));
+
 export async function getJob(id: string): Promise<Job | null> {
-  const r = (await (await jobs()).get({ id: BigInt(id) })).result;
+  const r = (await (await jobs()).get({ id: fromHex(id) })).result;
   return r.isErr() ? null : (r.unwrap() as Job);
 }
 
@@ -60,7 +66,7 @@ export async function ledgerTime(): Promise<number> {
 }
 
 /** The job this client already locked for these terms, so a retry finds it instead of paying again. */
-export async function findJob(client: string, terms: Uint8Array): Promise<bigint | undefined> {
+export async function findJob(client: string, terms: Uint8Array): Promise<Uint8Array | undefined> {
   try { return (await (await jobs()).find({ client, terms })).result; }
   catch { throw new Declined('Can’t reach Stellar right now. Nothing happened; try again.'); }
 }
@@ -72,9 +78,11 @@ export async function act<T = void>(address: string, method: 'deliver' | 'approv
   try { tx = await job[method](args); refused = tx.result.isErr(); }
   catch { throw new Declined(method === 'fund' ? 'This payment can’t go through. Check that this account holds enough of Velo’s test USDC and is on Test Net.' : 'Stellar refused that step. The job may have just changed; try again.'); }
   if (refused) throw new Declined('That isn’t possible right now. The job may have just changed.');
-  try { return (await tx.signAndSend()).result.unwrap() as T; }
+  let sent: Awaited<ReturnType<typeof tx.signAndSend>> | undefined;
+  try { sent = await tx.signAndSend(); return sent.result.unwrap() as T; }
   catch (e) {
     if (e instanceof Declined) throw e;
+    if (sent?.getTransactionResponse?.status === 'FAILED') throw new Declined('Stellar turned that down, so nothing happened. Try again.');
     throw new Error(method === 'fund' ? 'We couldn’t confirm the result. Press the button again in a minute: if the money is already locked, you’ll go straight to the job. You can’t be charged twice.' : 'We couldn’t confirm the result. Wait a minute and check this page before you try again.');
   }
 }

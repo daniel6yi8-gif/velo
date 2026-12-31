@@ -3,7 +3,7 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { errMsg, when } from '../../../lib/api';
 import { Copy } from '../../../lib/Copy';
-import { act, connect, getJob, ledgerTime, STATUS, type Job } from '../../../lib/jobs';
+import { act, connect, fromHex, getJob, ledgerTime, STATUS, type Job } from '../../../lib/jobs';
 import { countdown, fmt } from '../../../lib/money';
 import { decode, fingerprint, matches, span, type Offer } from '../../../lib/offer';
 
@@ -20,7 +20,7 @@ export default function JobPage() {
   const [url, setUrl] = useState('');
 
   const load = useCallback(async () => {
-    if (!/^\d{1,18}$/.test(id)) return setJob(null);
+    if (!/^[0-9a-f]{64}$/.test(id)) return setJob(null);
     try {
       const [j, t] = await Promise.all([getJob(id), ledgerTime()]);
       setSkew(t * 1000 - Date.now());
@@ -59,7 +59,7 @@ export default function JobPage() {
   const run = (method: Parameters<typeof act>[1], extra: Record<string, unknown> = {}, ask?: string) => async () => {
     if (ask && !confirm(ask)) return;
     setBusy(true); setError('');
-    try { await act(me, method, { id: BigInt(id), ...extra }); await load(); } catch (e) { setError(errMsg(e)); await load(); } finally { setBusy(false); }
+    try { await act(me, method, { id: fromHex(id), ...extra }); await load(); } catch (e) { setError(errMsg(e)); await load(); } finally { setBusy(false); }
   };
   const HEAD = { funded: wrong ? 'Don’t start.' : 'Funded.', delivered: due ? 'Time’s up.' : 'Delivered.', disputed: 'On hold.', released: split ? 'Split.' : 'Paid.', refunded: 'Returned.' }[s];
   const SUB = {
@@ -70,7 +70,7 @@ export default function JobPage() {
   }[s];
   return (
     <>
-      <p className="muted break">{offer?.title ?? `Job ${id}`}</p>
+      <p className="muted break">{offer?.title ?? `Job ${id.slice(0, 8)}`}</p>
       <div aria-live="polite"><h1 className="shout">{HEAD}</h1><p className="lede">{owed ? 'Part of the money is waiting; see below.' : SUB}</p></div>
       {wrong && s !== 'funded' && <p className="notice"><strong>What the client locked doesn’t match this link.</strong> The addresses and amounts below are the real ones.</p>}
       {s === 'delivered' && !due && now > 0 && <p className="amount" role="timer">{countdown(left)}</p>}
@@ -102,7 +102,7 @@ export default function JobPage() {
 
       <h2>Details</h2>
       {offer ? offer.details && <p className="break lines">{offer.details}</p> : <p className="notice">This link doesn’t carry the description the client signed, so only what’s on Stellar is shown. Ask for the full link.</p>}
-      <p className="muted">{s === 'funded' ? `Deliver by ${when(new Date(Number(job.deliver_by) * 1000).toISOString())}. ` : ''}The client gets {span(Number(job.review_secs))} to object after delivery.</p>
+      <p className="muted">{s === 'funded' ? `Deliver by ${when(new Date(Number(job.deliver_by) * 1000).toISOString())}. If ${leadName} hasn’t marked it delivered by then, the client can take everything back, including every other share. ` : ''}The client gets {span(Number(job.review_secs))} to object after delivery.</p>
       <div className="actions"><Copy text={url} label="Copy job link" /><span className="muted">Share it with everyone on the job.</span></div>
     </>
   );

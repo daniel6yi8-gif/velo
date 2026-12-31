@@ -5,7 +5,7 @@
 #![no_std]
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token::TokenClient,
-    Address, BytesN, Env, Vec,
+    xdr::ToXdr, Address, BytesN, Env, Vec,
 };
 
 #[contracterror]
@@ -70,15 +70,13 @@ pub struct Job {
 enum Key {
     Token,
     Arbiter,
-    Next,
-    Job(u64),
-    Funded(Address, BytesN<32>),
+    Job(BytesN<32>),
 }
 
 #[contractevent]
 pub struct Changed {
     #[topic]
-    pub id: u64,
+    pub id: BytesN<32>,
     pub status: Status,
 }
 
@@ -107,7 +105,7 @@ impl Jobs {
         terms: BytesN<32>,
         deliver_secs: u64,
         review_secs: u64,
-    ) -> Result<u64, Error> {
+    ) -> Result<BytesN<32>, Error> {
         client.require_auth();
         if payees.is_empty()
             || payees.len() > MAX_SHARES
@@ -138,12 +136,10 @@ impl Jobs {
         if total > MAX_TOTAL {
             return Err(Error::BadTerms);
         }
-        let funded = Key::Funded(client.clone(), terms.clone());
-        if env.storage().persistent().has(&funded) {
+        let id = job_id(&env, &client, &terms);
+        if env.storage().persistent().has(&Key::Job(id.clone())) {
             return Err(Error::AlreadyFunded);
         }
-        let id: u64 = env.storage().instance().get(&Key::Next).unwrap_or(1);
-        env.storage().instance().set(&Key::Next, &(id + 1));
         let job = Job {
             client: client.clone(),
             shares,
@@ -157,15 +153,14 @@ impl Jobs {
             back_paid: false,
             status: Status::Funded,
         };
-        save(&env, id, &job);
-        keep(&env, &funded, &id);
+        save(&env, &id, &job);
         token(&env).transfer(&client, env.current_contract_address(), &total);
         Ok(id)
     }
 
     /// The lead worker hands over the work; the review clock starts.
-    pub fn deliver(env: Env, id: u64) -> Result<(), Error> {
-        let mut job = load(&env, id)?;
+    pub fn deliver(env: Env, id: BytesN<32>) -> Result<(), Error> {
+        let mut job = load(&env, &id)?;
         lead(&job).require_auth();
         expect(&job, &[Status::Funded])?;
         let now = env.ledger().timestamp();
@@ -179,48 +174,48 @@ impl Jobs {
         }
         job.release_at = now + job.review_secs;
         job.status = Status::Delivered;
-        save(&env, id, &job);
+        save(&env, &id, &job);
         Ok(())
     }
 
     /// The client accepts, at any point before the money has moved. Also how a client drops an objection.
-    pub fn approve(env: Env, id: u64) -> Result<(), Error> {
-        let job = load(&env, id)?;
+    pub fn approve(env: Env, id: BytesN<32>) -> Result<(), Error> {
+        let job = load(&env, &id)?;
         job.client.require_auth();
         expect(&job, &[Status::Funded, Status::Delivered, Status::Disputed])?;
-        pay_out(&env, id, job);
+        pay_out(&env, &id, job);
         Ok(())
     }
 
     /// Silence is consent: after the review window anyone can trigger the payout.
-    pub fn release(env: Env, id: u64) -> Result<(), Error> {
-        let job = load(&env, id)?;
+    pub fn release(env: Env, id: BytesN<32>) -> Result<(), Error> {
+        let job = load(&env, &id)?;
         expect(&job, &[Status::Delivered])?;
         if env.ledger().timestamp() < job.release_at {
             return Err(Error::TooEarly);
         }
-        pay_out(&env, id, job);
+        pay_out(&env, &id, job);
         Ok(())
     }
 
     /// The client objects inside the review window; the money stays locked until the two sides or the arbiter settle it.
-    pub fn object(env: Env, id: u64) -> Result<(), Error> {
-        let mut job = load(&env, id)?;
+    pub fn object(env: Env, id: BytesN<32>) -> Result<(), Error> {
+        let mut job = load(&env, &id)?;
         job.client.require_auth();
         expect(&job, &[Status::Delivered])?;
         if env.ledger().timestamp() >= job.release_at {
             return Err(Error::TooLate);
         }
         job.status = Status::Disputed;
-        save(&env, id, &job);
+        save(&env, &id, &job);
         Ok(())
     }
 
     /// Everything goes back to the client: by the client if nothing was delivered in time, or once every
     /// payee has agreed. No payee, not even the lead, can give up another payee's share.
-    pub fn refund(env: Env, id: u64, by: Address) -> Result<(), Error> {
+    pub fn refund(env: Env, id: BytesN<32>, by: Address) -> Result<(), Error> {
         by.require_auth();
-        let mut job = load(&env, id)?;
+        let mut job = load(&env, &id)?;
         expect(&job, &[Status::Funded, Status::Delivered, Status::Disputed])?;
         if by == job.client {
             expect(&job, &[Status::Funded])?;
@@ -242,29 +237,29 @@ impl Jobs {
                 return Err(Error::NotAParty);
             }
             if !all {
-                save(&env, id, &job);
+                save(&env, &id, &job);
                 return Ok(());
             }
         }
-        settle(&env, id, job, 0);
+        settle(&env, &id, job, 0);
         Ok(())
     }
 
     /// Disputed jobs only. `to_workers` is split between the payees in their agreed proportions; the rest returns to the client.
-    pub fn resolve(env: Env, id: u64, to_workers: i128) -> Result<(), Error> {
+    pub fn resolve(env: Env, id: BytesN<32>, to_workers: i128) -> Result<(), Error> {
         arbiter(&env).require_auth();
-        let job = load(&env, id)?;
+        let job = load(&env, &id)?;
         expect(&job, &[Status::Disputed])?;
         if to_workers < 0 || to_workers > job.total {
             return Err(Error::BadTerms);
         }
-        settle(&env, id, job, to_workers);
+        settle(&env, &id, job, to_workers);
         Ok(())
     }
 
     /// Retry a share whose account could not receive it at release (for example, no USDC trustline yet).
-    pub fn claim(env: Env, id: u64, index: u32) -> Result<(), Error> {
-        let mut job = load(&env, id)?;
+    pub fn claim(env: Env, id: BytesN<32>, index: u32) -> Result<(), Error> {
+        let mut job = load(&env, &id)?;
         expect(&job, &[Status::Released])?;
         let mut s = job.shares.get(index).ok_or(Error::NotFound)?;
         if s.paid {
@@ -272,30 +267,34 @@ impl Jobs {
         }
         s.paid = true;
         job.shares.set(index, s.clone());
-        save(&env, id, &job);
+        save(&env, &id, &job);
         token(&env).transfer(&env.current_contract_address(), &s.to, &s.due);
         Ok(())
     }
 
     /// The same retry for money owed back to the client.
-    pub fn claim_back(env: Env, id: u64) -> Result<(), Error> {
-        let mut job = load(&env, id)?;
+    pub fn claim_back(env: Env, id: BytesN<32>) -> Result<(), Error> {
+        let mut job = load(&env, &id)?;
         expect(&job, &[Status::Released, Status::Refunded])?;
         if job.back == 0 || job.back_paid {
             return Err(Error::AlreadyPaid);
         }
         job.back_paid = true;
-        save(&env, id, &job);
+        save(&env, &id, &job);
         token(&env).transfer(&env.current_contract_address(), &job.client, &job.back);
         Ok(())
     }
 
     /// The job this client already funded with these terms, if any.
-    pub fn find(env: Env, client: Address, terms: BytesN<32>) -> Option<u64> {
-        env.storage().persistent().get(&Key::Funded(client, terms))
+    pub fn find(env: Env, client: Address, terms: BytesN<32>) -> Option<BytesN<32>> {
+        let id = job_id(&env, &client, &terms);
+        env.storage()
+            .persistent()
+            .has(&Key::Job(id.clone()))
+            .then_some(id)
     }
 
-    pub fn get(env: Env, id: u64) -> Result<Job, Error> {
+    pub fn get(env: Env, id: BytesN<32>) -> Result<Job, Error> {
         env.storage()
             .persistent()
             .get(&Key::Job(id))
@@ -303,8 +302,15 @@ impl Jobs {
     }
 }
 
+/// Derived, not counted: a shared counter would make clients who lock at the same moment fail each other.
+fn job_id(env: &Env, client: &Address, terms: &BytesN<32>) -> BytesN<32> {
+    let mut seed = client.to_xdr(env);
+    seed.append(&terms.clone().into());
+    env.crypto().sha256(&seed).into()
+}
+
 /// Splits the money between the workers (in their agreed proportions) and the client, and closes the job.
-fn settle(env: &Env, id: u64, mut job: Job, to_workers: i128) {
+fn settle(env: &Env, id: &BytesN<32>, mut job: Job, to_workers: i128) {
     let mut given = 0;
     for i in 0..job.shares.len() {
         let mut s = job.shares.get_unchecked(i);
@@ -322,7 +328,7 @@ fn settle(env: &Env, id: u64, mut job: Job, to_workers: i128) {
     }
 }
 
-fn pay_out(env: &Env, id: u64, mut job: Job) {
+fn pay_out(env: &Env, id: &BytesN<32>, mut job: Job) {
     job.status = Status::Released;
     for i in 0..job.shares.len() {
         let mut s = job.shares.get_unchecked(i);
@@ -340,19 +346,19 @@ fn send(env: &Env, to: &Address, amount: i128) -> bool {
     )
 }
 
-fn load(env: &Env, id: u64) -> Result<Job, Error> {
+fn load(env: &Env, id: &BytesN<32>) -> Result<Job, Error> {
     env.storage()
         .persistent()
-        .get(&Key::Job(id))
+        .get(&Key::Job(id.clone()))
         .ok_or(Error::NotFound)
 }
 
-fn save(env: &Env, id: u64, job: &Job) {
-    keep(env, &Key::Job(id), job);
+fn save(env: &Env, id: &BytesN<32>, job: &Job) {
+    keep(env, &Key::Job(id.clone()), job);
     let max = env.storage().max_ttl();
     env.storage().instance().extend_ttl(max, max);
     Changed {
-        id,
+        id: id.clone(),
         status: job.status,
     }
     .publish(env);
