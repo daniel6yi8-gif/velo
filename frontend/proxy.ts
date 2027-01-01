@@ -30,8 +30,8 @@ function csp(nonce: string, framable: boolean) {
 export function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
   // A deployment without the API: everything that needs an account leads to the prototype instead of failing.
-  if (process.env.PROTOTYPE_ONLY === '1' && !/^\/(job\/|keeper$|docs$|terms$|privacy$|robots\.txt$)/.test(path)) {
-    return path.startsWith('/api') ? new NextResponse(null, { status: 404 }) : NextResponse.redirect(new URL('/job/demo', process.env.SITE_URL || req.url));
+  if (process.env.PROTOTYPE_ONLY === '1' && !/^\/(award\/|keeper$|docs$|terms$|privacy$|robots\.txt$)/.test(path)) {
+    return path.startsWith('/api') ? new NextResponse(null, { status: 404 }) : NextResponse.redirect(new URL('/award/demo', process.env.SITE_URL || req.url));
   }
   if (path === '/api' || path.startsWith('/api/')) return toApi(req);
 

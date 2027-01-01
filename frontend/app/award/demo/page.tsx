@@ -43,13 +43,13 @@ export default function Demo() {
     const mine = ++run.current, on = () => run.current === mine;
     shown.current = ''; setLines([]); setMoney(null); setEnd(undefined); setError(''); setJob(null); setLeft(null); setStage('running');
     try {
-      const c = await line('Opening three test accounts…', 'A client, Ada and Sam each have a test account.', hire);
+      const c = await line('Opening four test accounts…', 'A sponsor, Ada the teacher, and two students, Sam and Zoe, each have a test account.', hire);
       if (!on()) return;
       cast.current = c; await look();
-      const j = await line('The client is locking 250 USDC…', 'The client locked 250 USDC. Ada and Sam can start safely.', (s) => lockDemo(c, s));
+      const j = await line('The sponsor is locking 250 USDC…', 'The sponsor locked 250 USDC. Class can start.', (s) => lockDemo(c, s));
       if (!on()) return;
       setJob(j); await look();
-      await line('Ada is delivering…', 'Ada delivered. The client has one minute to object.', (s) => step(c.ada, 'deliver', j.id, s));
+      await line('Ada is confirming the results…', 'Ada confirmed that Sam and Zoe passed. The sponsor has one minute to object.', (s) => step(c.ada, 'deliver', j.id, s));
       if (!on()) return;
       setStage('silence');
       await silence(c, j.id, on);
@@ -66,7 +66,7 @@ export default function Demo() {
       await new Promise((r) => setTimeout(r, 250));
     }
     setStage('running');
-    await line('The client said nothing. Paying everyone…', 'The client said nothing, so one transaction paid Ada and Sam.', async (s) => {
+    await line('The sponsor said nothing. Paying everyone…', 'The sponsor said nothing, so one transaction paid Sam, Zoe and Ada.', async (s) => {
       for (let i = 0; ; i++) {
         try { return await step(c.sam, 'release', id, s); }
         catch (e) { if ((await getJob(id).catch(() => null))?.status === STATUS.indexOf('released')) return; if (i >= 4) throw e; await new Promise((r) => setTimeout(r, 4000)); } // the network's clock moves every few seconds
@@ -74,14 +74,14 @@ export default function Demo() {
     });
     if (!on()) return;
     await look();
-    setEnd({ head: 'Paid.', text: 'No approval, no reminder, no invoice to chase.' }); setStage('done');
+    setEnd({ head: 'Paid.', text: 'They passed, so they’re paid. Nobody had to chase the sponsor.' }); setStage('done');
   }
 
   async function object() {
     const mine = ++run.current, on = () => run.current === mine; // stops the clock
     setStage('running'); setLeft(null);
     try {
-      await line('The client is objecting…', 'The client objected in time. The money is on hold.', (s) => step(cast.current!.client, 'object', job!.id, s));
+      await line('The sponsor is objecting…', 'The sponsor objected in time. The money is on hold.', (s) => step(cast.current!.sponsor, 'object', job!.id, s));
       if (on()) setStage('hold');
     } catch (e) { if (on()) stop(e); }
   }
@@ -90,30 +90,32 @@ export default function Demo() {
     const mine = ++run.current, on = () => run.current === mine, c = cast.current!;
     setStage('running');
     try {
-      if (pay) await line('The client is dropping the objection…', 'The client dropped the objection. One transaction paid Ada and Sam.', (s) => step(c.client, 'approve', job!.id, s));
+      if (pay) await line('The sponsor is dropping the objection…', 'The sponsor dropped the objection. One transaction paid Sam, Zoe and Ada.', (s) => step(c.sponsor, 'approve', job!.id, s));
       else {
-        await line('Ada agrees to return the money…', 'Ada agreed to return the money. Sam’s share is still safe until he agrees too.', (s) => giveBack(c.ada, job!.id, s));
-        await line('Sam agrees too…', 'Sam agreed too, so everything went back to the client.', (s) => giveBack(c.sam, job!.id, s));
+        await line('Ada agrees to return the money…', 'Ada agreed to return the money. Sam’s and Zoe’s awards are still safe unless they agree too.', (s) => giveBack(c.ada, job!.id, s));
+        await line('Sam agrees too…', 'Sam agreed too. Zoe’s award still holds everything in place.', (s) => giveBack(c.sam, job!.id, s));
+        await line('Zoe agrees too…', 'Zoe agreed, so everything went back to the sponsor.', (s) => giveBack(c.zoe, job!.id, s));
       }
       if (!on()) return;
       await look();
-      setEnd(pay ? { head: 'Paid.', text: 'The objection is gone and everyone has their share.' } : { head: 'Returned.', text: 'It took everyone’s agreement. Ada couldn’t give away Sam’s share alone.' }); setStage('done');
+      setEnd(pay ? { head: 'Paid.', text: 'The objection is gone. The students have their awards and Ada has the teaching fee.' } : { head: 'Returned.', text: 'It took everyone’s agreement. A teacher can’t give away a student’s award.' }); setStage('done');
     } catch (e) { if (on()) stop(e); }
   }
 
-  if (!TEST_USDC_ISSUER) return <><h1>The demo isn’t set up here</h1><p>You can still <Link href="/job/new">create a job</Link>.</p></>;
+  if (!TEST_USDC_ISSUER) return <><h1>The demo isn’t set up here</h1><p>You can still <Link href="/award/new">create an award</Link>.</p></>;
   return (
     <>
-      <div aria-live="polite">{end ? <><h1 className="shout">{end.head}</h1><p className="lede">{end.text}</p></> : <><h1 className="shout">Silence pays.</h1><p className="lede">Your client locks the money before you start. You deliver. If they go quiet, you and your whole team are paid anyway.</p></>}</div>
+      <div aria-live="polite">{end ? <><h1 className="shout">{end.head}</h1><p className="lede">{end.text}</p></> : <><h1 className="shout">Study <mark>pays.</mark></h1><p className="lede">Your scholarship is locked before class starts. Reach the goal and you’re paid, even if the sponsor goes quiet.</p></>}</div>
       {stage === 'start' && <>
         <button className="primary full" onClick={start}>Watch it happen live</button>
         <p className="muted center">About 90 seconds, on Stellar’s test network. No wallet needed, no real money.</p>
       </>}
 
       {money && <dl className="sum" aria-label="Test USDC in each account">
-        <div><dt>Client</dt><dd className="mono">{fmt(money.client)}</dd></div>
-        <div><dt>Ada, website</dt><dd className="mono">{fmt(money.ada)}</dd></div>
-        <div><dt>Sam, logo</dt><dd className="mono">{fmt(money.sam)}</dd></div>
+        <div><dt>Sponsor</dt><dd className="mono">{fmt(money.sponsor)}</dd></div>
+        <div><dt>Sam, student</dt><dd className="mono">{fmt(money.sam)}</dd></div>
+        <div><dt>Zoe, student</dt><dd className="mono">{fmt(money.zoe)}</dd></div>
+        <div><dt>Ada, teacher</dt><dd className="mono">{fmt(money.ada)}</dd></div>
       </dl>}
 
       {lines.length > 0 && <ol className="steps live" aria-live="polite">
@@ -121,32 +123,32 @@ export default function Demo() {
       </ol>}
 
       {stage === 'silence' && left !== null && <div className="card">
-        <p className="muted">The client is saying nothing. Everyone is paid in</p>
+        <p className="muted">The sponsor is saying nothing. The class is paid in</p>
         <p className="amount" role="timer">{countdown(left)}</p>
-        {left > 15_000 ? <button onClick={object}>Be the client and object</button> : <p className="muted">Too late to object now: it would not arrive in time.</p>}
+        {left > 15_000 ? <button onClick={object}>Be the sponsor and object</button> : <p className="muted">Too late to object now: it would not arrive in time.</p>}
       </div>}
       {stage === 'hold' && <div className="card">
         <h3>How does it end?</h3>
         <p className="muted">Nobody can take the money alone. If the two sides can’t agree, an arbiter can divide it, and after 5 days without a decision it’s split evenly.</p>
-        <div className="actions"><button className="primary" onClick={() => settle(true)}>Client drops it</button><button onClick={() => settle(false)}>Workers return it</button></div>
+        <div className="actions"><button className="primary" onClick={() => settle(true)}>Sponsor drops it</button><button onClick={() => settle(false)}>Class returns it</button></div>
       </div>}
       {error && <p className="error" role="alert">{error}</p>}
       {stage === 'stopped' && <button className="primary full" onClick={start}>Start again</button>}
       {stage === 'done' && <div className="actions" style={{ marginTop: 24 }}>
-        <Link className="btn" href="/job/new">Create a real offer</Link>
-        {job && <Link href={`/job/${job.id}#${job.fragment}`}>See this job’s page</Link>}
+        <Link className="btn" href="/award/new">Create an award</Link>
+        {job && <Link href={`/award/${job.id}#${job.fragment}`}>See this award’s page</Link>}
         <button className="link" onClick={start}>Run it again</button>
       </div>}
 
       {stage === 'start' && <>
         <h2>Why it works</h2>
         <ul className="plain">
-          <li><strong>The money is there first.</strong> You see it locked before you do any work.</li>
-          <li><strong>Doing nothing pays you.</strong> A client has to object in time, not remember to approve.</li>
-          <li><strong>Everyone is paid together.</strong> Your subcontractors get their share in the same transaction as you.</li>
+          <li><strong>The money is there first.</strong> You see your award locked before you commit to the course.</li>
+          <li><strong>Your teacher confirms, silence pays.</strong> The sponsor has to object in time, not remember to approve.</li>
+          <li><strong>The whole class is paid together.</strong> Up to seven students and their teacher, in one transaction.</li>
           <li><strong>Nobody holds the keys.</strong> A contract holds the money. Velo can’t take it or freeze it for good.</li>
         </ul>
-        <p><Link href="/job/new">Create a real offer</Link></p>
+        <p><Link href="/award/new">Teachers: create an award for your class</Link></p>
       </>}
     </>
   );

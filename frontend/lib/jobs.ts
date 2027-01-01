@@ -8,6 +8,7 @@ const HORIZON = 'https://horizon-testnet.stellar.org';
 const RPC = 'https://soroban-testnet.stellar.org';
 const PASSPHRASE = 'Test SDF Network ; September 2015'; // the prototype is testnet-only on purpose
 
+/** The contract is general: its "job" is an award here, its "client" the sponsor, and its first payee (the "lead") the teacher. */
 export const STATUS = ['funded', 'delivered', 'disputed', 'released', 'refunded'] as const;
 export type Job = { client: string; shares: { to: string; amount: bigint; due: bigint; paid: boolean; returns: boolean }[]; total: bigint; back: bigint; back_paid: boolean; terms: Uint8Array; deliver_secs: bigint; deliver_by: bigint; review_secs: bigint; release_at: bigint; split_at: bigint; status: number };
 type Result<T> = { isErr(): boolean; unwrap(): T };
@@ -137,14 +138,14 @@ export async function act<T = void>(address: string, method: 'deliver' | 'approv
   let tx: Tx<unknown>, refused: boolean;
   // Reading `result` throws when the token itself refuses (no balance, no trustline), so it belongs in here.
   try { tx = await job[method](args); refused = tx.result.isErr(); }
-  catch { throw new Declined(method === 'fund' ? 'This payment can’t go through. Check that this account holds enough of Velo’s test USDC and is on Test Net.' : 'Stellar refused that step. The job may have just changed; try again.'); }
-  if (refused) throw new Declined('That isn’t possible right now. The job may have just changed.');
+  catch { throw new Declined(method === 'fund' ? 'This payment can’t go through. Check that this account holds enough of Velo’s test USDC and is on Test Net.' : 'Stellar refused that step. The award may have just changed; try again.'); }
+  if (refused) throw new Declined('That isn’t possible right now. The award may have just changed.');
   let sent: Awaited<ReturnType<typeof tx.signAndSend>> | undefined;
   try { sent = await tx.signAndSend(); if (sent.sendTransactionResponse?.hash) onSent?.(sent.sendTransactionResponse.hash); return sent.result.unwrap() as T; }
   catch (e) {
     if (e instanceof Declined) throw e;
     if (sent?.getTransactionResponse?.status === 'FAILED') throw new Declined('Stellar turned that down, so nothing happened. Try again.');
-    throw new Error(method === 'fund' ? 'We couldn’t confirm the result. Press the button again in a minute: if the money is already locked, you’ll go straight to the job. You can’t be charged twice.' : 'We couldn’t confirm the result. Wait a minute and check this page before you try again.');
+    throw new Error(method === 'fund' ? 'We couldn’t confirm the result. Press the button again in a minute: if the money is already locked, you’ll go straight to the award. You can’t be charged twice.' : 'We couldn’t confirm the result. Wait a minute and check this page before you try again.');
   }
 }
 

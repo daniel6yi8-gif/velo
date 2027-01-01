@@ -7,6 +7,8 @@ const config: NextConfig = {
   output: 'standalone',
   outputFileTracingRoot: __dirname,
   poweredByHeader: false,
+  // Links sent before the move to schools. Browsers carry the #fragment, which holds the offer, across the redirect.
+  async redirects() { return [{ source: '/job/:path*', destination: '/award/:path*', permanent: false }]; },
   async headers() {
     return [
       {

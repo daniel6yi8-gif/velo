@@ -2,7 +2,7 @@ import Link from 'next/link';
 
 export const Logo = ({ href = '/' }: { href?: string }) => (
   <Link href={href} className="logo">
-    <svg width="20" height="20" viewBox="0 0 32 32" aria-hidden><path d="M5 8l9 17h4L27 5" fill="none" stroke="#E8593C" strokeWidth="5" /></svg>
+    <svg width="20" height="20" viewBox="0 0 32 32" aria-hidden><path d="M5 17l8 8L27 7" fill="none" stroke="#1C8A5A" strokeWidth="5" /></svg>
     Velo
   </Link>
 );

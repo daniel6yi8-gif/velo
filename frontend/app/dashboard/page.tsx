@@ -65,7 +65,7 @@ export default function Dashboard() {
         <h3>New invoice</h3>
         <div className="fields">
           <div><label htmlFor="amount">Amount (USDC)</label><input id="amount" className="mono" required inputMode="decimal" autoComplete="off" placeholder="25.00" value={amount} onChange={(e) => setAmount(e.target.value)} aria-describedby="quote" /></div>
-          <div className="wide"><label htmlFor="desc">Description</label><input id="desc" name="description" maxLength={500} placeholder="Shown to the payer" /></div>
+          <div className="wide"><label htmlFor="desc">Description</label><input id="desc" name="description" maxLength={500} placeholder="Spring term, maths. Shown to the payer" /></div>
           <div><label htmlFor="exp">Expires in</label>
             <select id="exp" name="expires" defaultValue="1440"><option value="60">1 hour</option><option value="1440">1 day</option><option value="4320">3 days</option><option value="10080">7 days</option></select></div>
           <button className="primary" disabled={busy}>{busy ? 'Creating…' : 'Create invoice'}</button>

@@ -28,6 +28,10 @@ test('a mistyped address is caught before the link exists', () => {
   assert.equal(problem(o), null);
   for (const bad of [G.replace('47', '74'), G.slice(0, -1) + 'A', 'G' + 'A'.repeat(55)]) assert.match(problem({ ...o, payees: [{ ...o.payees[0], address: bad }] }) ?? '', /typos/);
 });
+test('a full class fits one award, and one more does not', () => {
+  const of = (n: number) => ({ ...o, payees: Array.from({ length: n }, () => o.payees[0]) });
+  assert.equal(problem(of(8)), null); assert.match(problem(of(9)) ?? '', /up to 8 people, the teacher included/);
+});
 test('time spans are never rounded', () => {
   assert.equal(span(216000), '2 days 12 hours'); assert.equal(span(90), '1 minute 30 seconds'); assert.equal(span(432000), '5 days'); assert.equal(span(60), '1 minute');
 });

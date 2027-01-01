@@ -41,7 +41,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
       {!login && <p className="muted">Free while Velo is on testnet. You need an email and a password, nothing else.</p>}
       {/* method=post so a submit before hydration can never put the password in the URL */}
       <form method="post" onSubmit={submit}>
-        {!login && (<><label htmlFor="name">Business name</label><input id="name" name="name" required maxLength={120} autoComplete="organization" aria-describedby="name-h" /><p className="hint" id="name-h">Payers see this on the checkout page.</p></>)}
+        {!login && (<><label htmlFor="name">School or tutor name</label><input id="name" name="name" required maxLength={120} autoComplete="organization" aria-describedby="name-h" /><p className="hint" id="name-h">Families see this on the payment page.</p></>)}
         <label htmlFor="email">Email</label>
         <input id="email" name="email" type="email" required maxLength={254} autoComplete="email" />
         <label htmlFor="password">Password</label>

@@ -43,7 +43,7 @@ export default function Developers() {
       <h2>API keys</h2>
       {reveal('key')}
       <form className="stack" onSubmit={submit(async (f) => { const k = await api('/api-keys', { method: 'POST', json: { name: String(f.get('name')).trim() } }); setSecret({ kind: 'key', value: k.key }); })}>
-        <label htmlFor="kname">Key name</label><input id="kname" name="name" required maxLength={80} placeholder="Online shop" />
+        <label htmlFor="kname">Key name</label><input id="kname" name="name" required maxLength={80} placeholder="School system" />
         <button className="primary" disabled={busy}>Create key</button>
       </form>
       {keys && (keys.length ? (

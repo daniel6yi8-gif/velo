@@ -1,6 +1,6 @@
-# Velo: silence pays
+# Velo: study pays
 
-**Freelancers get paid even when the client goes quiet.** The client locks the full price in a Stellar contract before work starts. After delivery a review clock runs. If the client doesn't object, the freelancer *and their subcontractors* are all paid in one transaction.
+**Students get their scholarship even when the sponsor goes quiet.** A sponsor locks the full amount in a Stellar contract before class starts. When the class reaches its goal, the teacher confirms it and a review clock runs. If the sponsor doesn't object, every student *and the teacher* are paid in one transaction.
 
 **[Watch it happen live](https://velo-prototype-xi.vercel.app)**: about 90 seconds on testnet, no wallet needed, every step links to its transaction.
 
@@ -8,40 +8,42 @@
 
 ## Why
 
-Normal invoicing makes the freelancer chase and lets the client win by doing nothing. Velo reverses the default: doing nothing pays. Subcontractors, who usually wait until the lead is paid, get their share in the same transaction and can see it locked before they start.
+A promised scholarship is usually only a promise: students do the work first, then wait for a sponsor to remember. Velo reverses the default. The money is there before the first lesson, and once the goal is confirmed, doing nothing pays. Students can see their own award locked before they commit, and nobody, the teacher included, can give it away.
 
-<p><img src="docs/demo-start.png" width="240" alt="Demo start: Silence pays"> <img src="docs/demo-clock.png" width="240" alt="Money locked, work delivered, one-minute clock running"> <img src="docs/demo-paid.png" width="240" alt="Paid: Ada and Sam received their shares in one transaction"></p>
+<p><img src="docs/demo-start.png" width="240" alt="Demo start: Study pays"> <img src="docs/demo-clock.png" width="240" alt="Scholarship locked, goal confirmed, one-minute clock running"> <img src="docs/demo-paid.png" width="240" alt="Paid: Sam, Zoe and their teacher Ada received their shares in one transaction"></p>
 
 ## How it works
 
 ```
- freelancer            client                 Jobs contract (Soroban)            Ada + Sam
-     │── offer link ─────▶│                             │                             │
-     │                    │── fund: full price ────────▶│ locked                      │
-     │── deliver ─────────────────────────────────────▶│ review clock starts         │
+  teacher              sponsor                Jobs contract (Soroban)       students + teacher
+     │── award link ─────▶│                             │                             │
+     │                    │── fund: full amount ───────▶│ locked                      │
+     │── goal reached ────────────────────────────────▶│ review clock starts         │
      │                    │   (says nothing)            │                             │
      │                    │              anyone ─ release ─▶ every share, one tx ─────▶│
 ```
 
 | If… | then |
 |---|---|
-| nothing is delivered by the deadline | the client takes everything back |
-| the client objects in time | the money is on hold: the client drops the objection, **every** payee agrees to return it, or the arbiter divides it |
+| the teacher doesn't confirm by the deadline | the sponsor takes everything back |
+| the sponsor objects in time | the money is on hold: the sponsor drops the objection, **everyone** being paid agrees to return it, or the arbiter divides it |
 | the arbiter doesn't answer for 5 days | anyone can close the dispute with an even split, so nobody can freeze the money for good |
-| one payee's account can't receive USDC | everyone else is paid, and that share waits for them |
+| one student's account can't receive USDC | everyone else is paid, and that award waits for them |
 
 **What makes it hold up**
 
-- **No admin and no upgrades.** The arbiter can only touch a job the client objected to, and can only divide it between that job's own people.
-- **Payouts need no operator.** `release` is open to anyone. An open job page calls it from a throwaway account when the clock hits zero, and a daily job (`/keeper`) catches pages nobody has open. Neither has a key that can move money.
-- **The offer lives in the link.** It sits after the `#`, which browsers never send to a server. The contract stores its SHA-256, and the job page compares amounts, payees and deadlines with what was really locked. If they differ it says "Don't start."
-- **No shared counter.** Job ids come from the client and the offer, so clients can lock at the same moment, and funding one offer twice is impossible.
+- **No admin and no upgrades.** The arbiter can only touch an award the sponsor objected to, and can only divide it between that award's own people.
+- **Payouts need no operator.** `release` is open to anyone. An open award page calls it from a throwaway account when the clock hits zero, and a daily run (`/keeper`) catches pages nobody has open. Neither has a key that can move money.
+- **Student names stay off the chain and off our server.** They travel in the link after the `#`, which browsers never send to a server. The contract stores only its SHA-256, and the award page compares amounts, people and deadlines with what was really locked. If they differ it says "Don't start."
+- **No shared counter.** Ids come from the sponsor and the offer, so sponsors can lock at the same moment, and funding one offer twice is impossible.
+
+The contract is general, so its code says `client`, `lead` and `job` where the app says sponsor, teacher and award.
 
 | | |
 |---|---|
 | Contract source | [`contract/src/lib.rs`](contract/src/lib.rs), tests in [`contract/src/test.rs`](contract/src/test.rs) |
 | Contract on testnet | [`CD4ZGT6RSM7ANXTIBL23ORSRXWO3DI4TE4PGHOUGF7QO5CJ2UXLLTXWK`](https://stellar.expert/explorer/testnet/contract/CD4ZGT6RSM7ANXTIBL23ORSRXWO3DI4TE4PGHOUGF7QO5CJ2UXLLTXWK) |
-| Web app | [`frontend/app/job`](frontend/app/job), chain code in [`frontend/lib/jobs.ts`](frontend/lib/jobs.ts) |
+| Web app | [`frontend/app/award`](frontend/app/award), chain code in [`frontend/lib/jobs.ts`](frontend/lib/jobs.ts) |
 | Built with | Soroban (Rust), USDC as a Stellar asset contract, Next.js, Freighter |
 
 ## Run it
@@ -56,21 +58,24 @@ scripts/jobs-testnet.sh                                                 # deploy
 
 ## What isn't solved
 
-- The contract hasn't been audited, and holding client money needs legal advice in each market.
-- Nobody is notified yet when a job changes; people keep the job page open or come back to it.
-- If nobody has the page open, payout can take up to a day, and one daily run handles roughly 20 jobs. Real use needs a keeper that runs all the time.
-- Links point at one contract. Moving to a new contract leaves old jobs reachable only on chain.
-- Subcontractors are protected only once the lead marks the job delivered. If the lead never does, the client can take everything back.
-- An even split after a silent arbiter is a blunt rule: a client can object to good work and get half back if the arbiter never acts.
-- Clients need a Stellar wallet. The app buys test USDC for them on testnet; real money needs a card or bank on-ramp.
+- The contract hasn't been audited, and holding scholarship money needs legal advice in each market.
+- **Nothing checks the result.** The teacher who confirms it is also paid from the award. The sponsor's review time is the only check, so a silent sponsor pays a false claim too.
+- An award is all or nothing: one student who misses the goal holds up everyone on it. Use one award per student when that matters.
+- Students depend on the teacher confirming in time. If the teacher never does, the sponsor can take everything back.
+- Adults only. Under-18s need guardian consent and their own legal rules, and none of that is built.
+- Everyone needs a Stellar wallet. The app buys test USDC for sponsors on testnet; real money needs a card or bank on-ramp, and students need a way to cash out.
+- Nobody is notified yet when an award changes; people keep the page open or come back to it.
+- If nobody has the page open, payout can take up to a day, and one daily run handles roughly 20 awards. Real use needs a keeper that runs all the time.
+- Links point at one contract. Moving to a new contract leaves old awards reachable only on chain.
+- An even split after a silent arbiter is a blunt rule: a sponsor can object to a good result and get half back if the arbiter never acts.
 
 ---
 
-# Also in this repo: Velo invoicing
+# Also in this repo: school fees
 
-The project started here on 4 December 2026, before "silence pays". It is a separate flow with its own backend.
+The project started here on 4 December 2026, as general USDC invoicing. It is a separate flow with its own backend, and now presents itself as a way for schools to collect fees. The API still calls a school a merchant.
 
-Accept USDC on Stellar. A merchant creates an invoice, the payer scans a QR code (or uses Freighter), and the invoice flips to **Paid** a few seconds later. Velo then pays the merchant's net balance out daily.
+Accept USDC on Stellar. A school creates an invoice, the family scans a QR code (or uses Freighter), and the invoice flips to **Paid** a few seconds later. Velo then pays the merchant's net balance out daily.
 
 > Status: **testnet only.** The full flow below has been run end to end against Stellar testnet. It is not ready for real money: see [Before mainnet](#before-mainnet).
 

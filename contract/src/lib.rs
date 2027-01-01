@@ -3,6 +3,9 @@
 //! in one transaction. There is no admin, no upgrade and no way for Velo to move the money: the arbiter can
 //! only split a job the client has objected to, and only between that job's payees and its client. If the arbiter
 //! stays silent for five days, anyone can close the dispute with an even split.
+//!
+//! Velo uses it for scholarships: the client is the sponsor, the lead is the teacher who confirms that the class
+//! reached its goal, and the other payees are the students.
 #![no_std]
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token::TokenClient,

@@ -6,7 +6,7 @@ import { fmt } from './money';
 
 const USUAL = 10_000_000_000n; // 1,000 USDC
 
-/** Lets someone with an empty wallet try the prototype on their own. `need` is what the job costs. */
+/** Lets someone with an empty wallet try the prototype on their own. `need` is what the award costs. */
 export function TestMoney({ need = 0n }: { need?: bigint }) {
   const amount = need > USUAL ? need : USUAL;
   const [state, setState] = useState<'' | 'busy' | 'done'>('');

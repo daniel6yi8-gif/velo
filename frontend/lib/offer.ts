@@ -1,7 +1,7 @@
 import { toStroops } from './money.ts';
 
 export type Payee = { name: string; address: string; amount: string };
-/** Travels in the link's #fragment, which browsers never send to a server. payees[0] is the lead worker. */
+/** Travels in the link's #fragment, which browsers never send to a server. payees[0] is the teacher, who confirms the result (the contract's "lead"). */
 export type Offer = { v: 3; id: string; expires: number; title: string; details: string; payees: Payee[]; deliverSecs: number; reviewSecs: number };
 
 /** Checks the address's built-in checksum too, so a typo is caught here and not at payment. */
@@ -20,9 +20,9 @@ const within = (n: unknown, max: number) => Number.isSafeInteger(n) && (n as num
 
 /** Why this offer can't be used, or null. Mirrors the contract's own rules, so people hear it before they sign. */
 export function problem(o: Offer): string | null {
-  if (!o.title.trim() || o.title.length > 120) return 'Give the job a title of up to 120 characters.';
+  if (!o.title.trim() || o.title.length > 120) return 'Give the course or goal a title of up to 120 characters.';
   if (o.details.length > 2000) return 'Keep the description under 2,000 characters.';
-  if (!o.payees.length || o.payees.length > 8) return 'A job pays between 1 and 8 people.';
+  if (!o.payees.length || o.payees.length > 8) return 'An award pays up to 8 people, the teacher included.';
   let total = 0n;
   for (const p of o.payees) {
     if (!isAddress(p.address)) return `${p.name || 'Each person'} needs a valid Stellar address. It starts with G; check it for typos.`;
@@ -31,7 +31,7 @@ export function problem(o: Offer): string | null {
     if (n <= 0n) return `The amount for ${p.name || 'each person'} must be above 0.`;
     total += n;
   }
-  if (total > 10_000_000_000_000n) return 'A job can hold up to 1,000,000 USDC.';
+  if (total > 10_000_000_000_000n) return 'An award can hold up to 1,000,000 USDC.';
   if (!Number.isSafeInteger(o.expires) || o.expires <= 0 || o.expires > 8_000_000_000) return 'Check the dates.';
   if (!within(o.deliverSecs, 365 * 86400) || !within(o.reviewSecs, 5 * 86400)) return 'Check the dates.';
   return null;
@@ -56,13 +56,13 @@ export function decode(fragment: string): Offer | null {
 }
 
 type Locked = { shares: { to: string; amount: bigint }[]; deliver_secs: bigint; review_secs: bigint };
-/** The fingerprint alone proves nothing about money: a client can sign the right words and lock less, or pay someone else. */
+/** The fingerprint alone proves nothing about money: a sponsor can sign the right words and lock less, or pay someone else. */
 export function matches(job: Locked, o: Offer): boolean {
   return job.shares.length === o.payees.length && job.deliver_secs === BigInt(o.deliverSecs) && job.review_secs === BigInt(o.reviewSecs)
     && o.payees.every((p, i) => job.shares[i].to === p.address && job.shares[i].amount === toStroops(p.amount));
 }
 
-/** What the client signs: a fingerprint of the exact link both sides saw. */
+/** What the sponsor signs: a fingerprint of the exact link both sides saw. */
 export async function fingerprint(fragment: string): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fragment.replace(/^#/, ''))));
 }

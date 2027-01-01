@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { SiteFooter, SiteHeader } from '../../lib/ui';
-export const metadata = { title: 'Docs', description: 'Create invoices, verify webhooks, and get testnet USDC.' };
+export const metadata = { title: 'Docs', description: 'Create a class award, collect school fees, and get testnet USDC.' };
 
 const Code = ({ children, label }: { children: string; label: string }) => <pre tabIndex={0} aria-label={label}><code>{children}</code></pre>;
 
@@ -11,7 +11,19 @@ export default function Docs() {
       <SiteHeader />
       <main className="wrap prose">
         <h1>Quickstart</h1>
-        <p>Take a test payment, then do the same from your server. Everything here runs on Stellar testnet.</p>
+        <p>Velo does two things for education: it locks scholarships until a class reaches its goal, and it collects school fees. Everything here runs on Stellar testnet.</p>
+
+        <h2 id="award">Fund a class</h2>
+        <ol>
+          <li>The teacher <Link href="/award/new">creates an award</Link>: the goal, a teaching fee, and an amount for each student. One award pays up to eight people, the teacher included.</li>
+          <li>The sponsor opens the link and locks the full amount. Students can check it before class starts.</li>
+          <li>When every student listed has reached the goal, the teacher confirms it. The sponsor then has up to 5 days to object.</li>
+          <li>If the sponsor says nothing, one transaction pays every student and the teacher.</li>
+        </ol>
+        <p>An award is all or nothing. For students who may finish at different times, create one award each. <Link href="/award/demo">Watch it happen live</Link>.</p>
+
+        <h2 id="fees">Collect school fees</h2>
+        <p>Take a test payment, then do the same from your school system. Fee accounts aren’t switched on in the public demo; they need the full Velo server.</p>
         <ul className="toc">
           <li><a href="#payer">Test payer</a></li><li><a href="#first">First payment</a></li><li><a href="#api">API</a></li><li><a href="#webhooks">Webhooks</a></li><li><a href="#edge">Partial and late payments</a></li>
         </ul>
@@ -27,7 +39,7 @@ export default function Docs() {
 
         <h2 id="first">Take your first payment</h2>
         <ol>
-          <li><Link href="/register">Create an account</Link> and set your payout address in Settings.</li>
+          <li>Create an account and set your payout address in Settings.</li>
           <li>Create an invoice, then open its payment link.</li>
           <li>Pay with Freighter. The page changes to Paid within a few seconds.</li>
         </ol>
@@ -37,8 +49,8 @@ export default function Docs() {
         <Code label="Create an invoice with curl">{`curl ${base}/invoices \\
   -H "Authorization: Bearer $VELO_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"amount_usdc":"25.00","description":"Order #42","expires_in_minutes":60}'`}</Code>
-        <p>Amounts are strings with up to 7 decimals. <code>expires_in_minutes</code> is 5 to 10080 and defaults to 60. Send your customer to the <code>payment_url</code> in the response.</p>
+  -d '{"amount_usdc":"25.00","description":"Spring term, maths","expires_in_minutes":60}'`}</Code>
+        <p>Amounts are strings with up to 7 decimals. <code>expires_in_minutes</code> is 5 to 10080 and defaults to 60. Send the family to the <code>payment_url</code> in the response.</p>
         <div className="scroll"><table>
           <thead><tr><th>Request</th><th>What it does</th></tr></thead>
           <tbody>
