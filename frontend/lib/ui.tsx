@@ -26,7 +26,7 @@ export function SiteHeader() {
 export function SiteFooter() {
   return (
     <footer className="site-foot">
-      <span>Velo runs on Stellar testnet. No real money moves.</span>
+      <span>Velo is in free preview on Stellar’s test network.</span>
       <nav aria-label="Footer"><Link href="/docs">Docs</Link><Link href="/terms">Terms</Link><Link href="/privacy">Privacy</Link></nav>
     </footer>
   );

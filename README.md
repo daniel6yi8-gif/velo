@@ -12,6 +12,10 @@ A promised scholarship is usually only a promise: students do the work first, th
 
 <p><img src="docs/demo-start.png" width="240" alt="Demo start: Study pays"> <img src="docs/demo-clock.png" width="240" alt="Scholarship locked, goal confirmed, one-minute clock running"> <img src="docs/demo-paid.png" width="240" alt="Paid: Sam, Zoe and their teacher Ada received their shares in one transaction"></p>
 
+## Who pays for it
+
+Students never do. The customer is the sponsor: a company with a training budget, an alumni group or a community fund that wants to **fund results, not promises**. The plan is a fee added on top of the award and charged only when the class is paid. It isn't built: the current contract takes no fee.
+
 ## How it works
 
 ```

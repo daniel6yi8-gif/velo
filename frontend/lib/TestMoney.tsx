@@ -19,7 +19,7 @@ export function TestMoney({ need = 0n }: { need?: bigint }) {
   return (
     <div className="card">
       <h3>First time here?</h3>
-      <p className="muted">Install the <a href="https://www.freighter.app" target="_blank" rel="noreferrer">Freighter wallet</a> and switch it to Test Net. Then get free test money, which has no real value.</p>
+      <p className="muted">Install the <a href="https://www.freighter.app" target="_blank" rel="noreferrer">Freighter wallet</a> and switch it to Test Net. Then get free test funds to try an award from start to finish.</p>
       <button type="button" disabled={state === 'busy'} onClick={get}>{state === 'busy' ? 'Continue in Freighter…' : `Get ${fmt(amount)} test USDC`}</button>
       {state === 'done' && <p role="status">Done. {fmt(amount)} test USDC is in your wallet.</p>}
       {error && <p className="error" role="alert">{error}</p>}

@@ -51,7 +51,7 @@ export default function OfferPage() {
       <button className="primary full" disabled={busy} onClick={() => lock(offer)}>{busy ? 'Continue in Freighter…' : now >= offer.expires ? 'Open my award' : `Lock ${fmt(total(offer))} USDC`}</button>
       {error && <p className="error" role="alert">{error}</p>}
       <TestMoney need={total(offer)} />
-      <p className="muted center">Testnet prototype. Use test USDC only.</p>
+      <p className="muted center">Free preview. Use test USDC only.</p>
     </>
   );
 }

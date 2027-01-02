@@ -108,7 +108,7 @@ export default function Demo() {
       <div aria-live="polite">{end ? <><h1 className="shout">{end.head}</h1><p className="lede">{end.text}</p></> : <><h1 className="shout">Study <mark>pays.</mark></h1><p className="lede">Your scholarship is locked before class starts. Reach the goal and you’re paid, even if the sponsor goes quiet.</p></>}</div>
       {stage === 'start' && <>
         <button className="primary full" onClick={start}>Watch it happen live</button>
-        <p className="muted center">About 90 seconds, on Stellar’s test network. No wallet needed, no real money.</p>
+        <p className="muted center">About 90 seconds. Free to try with test funds, no wallet needed.</p>
       </>}
 
       {money && <dl className="sum" aria-label="Test USDC in each account">
@@ -148,6 +148,14 @@ export default function Demo() {
           <li><strong>The whole class is paid together.</strong> Up to seven students and their teacher, in one transaction.</li>
           <li><strong>Nobody holds the keys.</strong> A contract holds the money. Velo can’t take it or freeze it for good.</li>
         </ul>
+        <h2>For sponsors: fund results, not promises</h2>
+        <ul className="plain">
+          <li><strong>Pay for a class that finishes.</strong> If the teacher doesn’t confirm the goal in time, you can take it all back.</li>
+          <li><strong>Fund a whole class once.</strong> No list of transfers to approve, and no one chasing you afterwards.</li>
+          <li><strong>See where it went.</strong> Every amount and every payment is on a public record you can show your board or your donors.</li>
+        </ul>
+        <h2>Free for students</h2>
+        <p>Students will never pay to receive an award. When Velo launches, sponsors will pay a small fee, and only when the class is paid. The preview is free for everyone.</p>
         <p><Link href="/award/new">Teachers: create an award for your class</Link></p>
       </>}
     </>
